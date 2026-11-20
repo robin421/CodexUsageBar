@@ -4,7 +4,10 @@
 //! When running within an active Antigravity session, it connects to the local Language Server
 //! via `$ANTIGRAVITY_LS_ADDRESS` and `$ANTIGRAVITY_CSRF_TOKEN`.
 //! Otherwise, it refreshes OAuth credentials stored in `~/.gemini/antigravity-cli/accounts/`
-//! and calls `https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary`.
+//! and calls `https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary`,
+//! the same host `agy` 1.5.13 logs for Cloud Code. The bare `cloudcode-pa` host returns
+//! unused 100% Gemini buckets for consumer accounts, and the `sandbox` host drifts from
+//! the CLI's numbers.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -18,11 +21,29 @@ use crate::error::{FetchError, Result};
 use crate::model::{ProviderId, QuotaWindow, Snapshot, WindowKind};
 use crate::util::parse_time;
 
-const CCPA_QUOTA_ENDPOINT: &str = "https://daily-cloudcode-pa.sandbox.googleapis.com/v1internal:retrieveUserQuotaSummary";
-const CCPA_DAILY_QUOTA_ENDPOINT: &str = "https://daily-cloudcode-pa.sandbox.googleapis.com/v1internal:retrieveUserQuota";
-const CCPA_USER_AGENT: &str = "antigravity/1.5.12";
-const CCPA_DAILY_USER_AGENT: &str = "antigravity/1.5.12 darwin/arm64";
+const CCPA_QUOTA_ENDPOINT: &str = "https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary";
+const CCPA_DAILY_QUOTA_ENDPOINT: &str = "https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota";
 const GOOGLE_TOKEN_ENDPOINT: &str = "https://oauth2.googleapis.com/token";
+
+/// `daily-cloudcode-pa` only returns the Gemini weekly, Gemini 5h, and Argon
+/// groups to clients that identify as a current Antigravity CLI or hub.
+/// A bare `antigravity/1.5.12` is treated as a legacy client and the response
+/// keeps Claude/GPT only, so the Gemini 7-day window never reaches the panel.
+fn ccpa_user_agent() -> String {
+    let os = match std::env::consts::OS {
+        "macos" => "darwin",
+        "windows" => "win32",
+        other => other,
+    };
+    let arch = match std::env::consts::ARCH {
+        "aarch64" => "arm64",
+        "x86_64" => "amd64",
+        other => other,
+    };
+    format!(
+        "antigravity/cli/1.5.13 (aidev_client; os_type={os}; arch={arch}; cl=1004422050; auth_method=consumer)"
+    )
+}
 
 fn agy_client_credentials() -> (String, String) {
     const CID_XOR: &[u8] = &[
@@ -485,7 +506,7 @@ async fn fetch_daily_quotas(ctx: &Ctx, access_token: &str) -> Vec<QuotaWindow> {
         .http
         .post(CCPA_DAILY_QUOTA_ENDPOINT)
         .header("Authorization", format!("Bearer {access_token}"))
-        .header("User-Agent", CCPA_DAILY_USER_AGENT)
+        .header("User-Agent", ccpa_user_agent())
         .header("Content-Type", "application/json")
         .body(r#"{"project":"aicode-consumers"}"#)
         .send()
@@ -787,6 +808,38 @@ fn scope_already_covered(existing_windows: &[QuotaWindow], candidate_scope: &str
     })
 }
 
+fn is_shared_gemini_scope(scope: &str) -> bool {
+    let norm = normalize_scope_for_match(scope);
+    !norm.contains("argon")
+        && (norm.contains("gemini")
+            || norm.contains("neon")
+            || norm.contains("hydrogen")
+            || norm.contains("flash")
+            || norm.contains("orchestrator")
+            || norm.contains("sonar"))
+}
+
+fn summary_has_shared_gemini(windows: &[QuotaWindow]) -> bool {
+    windows.iter().any(|w| {
+        let id = w.id.to_ascii_lowercase();
+        !id.contains("argon") && (id.contains("gemini-5h") || id.contains("gemini-weekly") || id.contains("gemini_weekly"))
+    })
+}
+
+/// Per-model `retrieveUserQuota` rows are a fallback for when the summary
+/// omits the Gemini group. Once `gemini-5h` / `gemini-weekly` are present,
+/// those rows repeat the same shared pool and hide the real 7-day window
+/// behind a second 5-hour bar.
+fn should_keep_daily_window(summary: &[QuotaWindow], daily: &QuotaWindow) -> bool {
+    let Some(scope) = daily.scope.as_deref() else {
+        return false;
+    };
+    if summary_has_shared_gemini(summary) && is_shared_gemini_scope(scope) {
+        return false;
+    }
+    !scope_already_covered(summary, scope)
+}
+
 async fn fetch_ccpa_for_account(ctx: &Ctx, email: &str, token_info: &StoredToken) -> Result<Snapshot> {
     let mut active_token = ensure_valid_token(ctx, token_info).await?;
 
@@ -794,7 +847,7 @@ async fn fetch_ccpa_for_account(ctx: &Ctx, email: &str, token_info: &StoredToken
         .http
         .post(CCPA_QUOTA_ENDPOINT)
         .header("Authorization", format!("Bearer {active_token}"))
-        .header("User-Agent", CCPA_USER_AGENT)
+        .header("User-Agent", ccpa_user_agent())
         .header("Content-Type", "application/json")
         .body("{}")
         .send()
@@ -807,7 +860,7 @@ async fn fetch_ccpa_for_account(ctx: &Ctx, email: &str, token_info: &StoredToken
                     .http
                     .post(CCPA_QUOTA_ENDPOINT)
                     .header("Authorization", format!("Bearer {new_token}"))
-                    .header("User-Agent", CCPA_USER_AGENT)
+                    .header("User-Agent", ccpa_user_agent())
                     .header("Content-Type", "application/json")
                     .body("{}")
                     .send()
@@ -840,10 +893,7 @@ async fn fetch_ccpa_for_account(ctx: &Ctx, email: &str, token_info: &StoredToken
 
     let daily_windows = fetch_daily_quotas(ctx, &active_token).await;
     for w in daily_windows {
-        let Some(ref scope) = w.scope else {
-            continue;
-        };
-        if !scope_already_covered(&snap.windows, scope) {
+        if should_keep_daily_window(&snap.windows, &w) {
             snap.windows.push(w);
         }
     }
@@ -1767,6 +1817,47 @@ mod tests {
         assert!(scope_already_covered(&existing, "GPT OSS 120B"));
         assert!(!scope_already_covered(&existing, "Gemini 4 Argon"));
         assert!(!scope_already_covered(&existing, "Gemini 3.8 Flash"));
+    }
+
+    #[test]
+    fn ccpa_user_agent_is_recognized_as_current_cli() {
+        let ua = ccpa_user_agent();
+        assert!(ua.starts_with("antigravity/cli/"));
+        assert!(ua.contains("aidev_client"));
+        assert!(ua.contains("auth_method=consumer"));
+        assert!(!ua.starts_with("antigravity/1."));
+    }
+
+    #[test]
+    fn daily_gemini_rows_are_dropped_once_summary_has_the_shared_pool() {
+        let summary = vec![
+            QuotaWindow::new("gemini-weekly", Some(10080), 68.3)
+                .kind(WindowKind::Weekly)
+                .scope("Gemini 4 Neon · Hydrogen · 3.8 Flash"),
+            QuotaWindow::new("gemini-5h", Some(300), 13.3)
+                .kind(WindowKind::Session)
+                .scope("Gemini 4 Neon · Hydrogen · 3.8 Flash"),
+            QuotaWindow::new("gemini-argon-wtu-weekly", Some(10080), 0.0)
+                .kind(WindowKind::Weekly)
+                .scope("Gemini 4 Argon"),
+        ];
+        let shared = QuotaWindow::new("daily-gemini-4-hydrogen-sonar", Some(300), 13.3)
+            .kind(WindowKind::Session)
+            .scope("Gemini 4 Hydrogen Sonar · 3.8 Flash");
+        let argon = QuotaWindow::new("daily-gemini-argon", Some(300), 0.0)
+            .kind(WindowKind::Session)
+            .scope("Gemini 4 Argon");
+        let claude = QuotaWindow::new("daily-claude-opus-5-5", Some(300), 4.0)
+            .kind(WindowKind::Session)
+            .scope("Claude Opus 5.5");
+        assert!(!should_keep_daily_window(&summary, &shared));
+        assert!(!should_keep_daily_window(&summary, &argon));
+        assert!(should_keep_daily_window(&summary, &claude));
+
+        let claude_only = vec![QuotaWindow::new("3p-weekly", Some(10080), 10.0)
+            .kind(WindowKind::Weekly)
+            .scope("Claude Opus 5.5")];
+        assert!(should_keep_daily_window(&claude_only, &shared));
     }
 
     #[test]
