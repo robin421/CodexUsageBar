@@ -35,7 +35,7 @@
     "targets": "all",
     "category": "DeveloperTool",
     "shortDescription": "Remaining AI coding quota and reset times in your tray",
-    "longDescription": "Shows how much quota is left in Codex, Claude Code, Gemini CLI, GitHub Copilot, Cursor, OpenCode and other AI coding tools, and when each limit resets.",
+    "longDescription": "Shows how much quota is left in Codex, Claude Code, Antigravity, GitHub Copilot, Cursor, OpenCode and other AI coding tools, and when each limit resets.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

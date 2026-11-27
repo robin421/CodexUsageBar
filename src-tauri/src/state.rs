@@ -44,14 +44,12 @@ pub fn get_active_agy_account() -> Option<String> {
 }
 
 fn filter_hidden_agy_reports(reports: &mut [ProviderReport], hidden: &[String]) {
-    if hidden.is_empty() {
-        return;
-    }
     for r in reports.iter_mut() {
         if r.id != quota_core::ProviderId::Agy {
             continue;
         }
         if let Some(snap) = r.snapshot.as_mut() {
+            snap.account_plans.retain(|account, _| !hidden.contains(account));
             snap.windows.retain(|w| {
                 w.account
                     .as_deref()
@@ -69,6 +67,8 @@ fn filter_hidden_agy_reports(reports: &mut [ProviderReport], hidden: &[String]) 
                     Some(visible.join(", "))
                 };
             }
+            // Cached reports from previous versions used an inferred provider-wide plan.
+            snap.plan = snap.account.as_ref().and_then(|account| snap.account_plans.get(account)).cloned();
         }
     }
 }
@@ -93,10 +93,7 @@ fn first_visible_agy_account(reports: &[ProviderReport]) -> Option<String> {
 
 fn resolve_active_agy_account(reports: &[ProviderReport], hidden: &[String]) -> Option<String> {
     if let Some(active) = get_active_agy_account() {
-        if !hidden.iter().any(|h| h == &active) {
-            return Some(active);
-        }
-        return first_visible_agy_account(reports);
+        return (!hidden.contains(&active)).then_some(active);
     }
     if let Some(agy) = reports.iter().find(|r| r.id == quota_core::ProviderId::Agy) {
         if let Some(snap) = agy.snapshot.as_ref() {
@@ -143,7 +140,14 @@ impl AppState {
         let settings = self.settings.lock().unwrap();
         let mut reports = self.reports.lock().unwrap().clone();
         filter_hidden_agy_reports(&mut reports, &settings.hidden_agy_accounts);
-        let active_filter = self.active_filter.lock().unwrap().clone();
+        let mut active_filter = self.active_filter.lock().unwrap().clone();
+        if let Some(account) = active_filter.strip_prefix("account:").and_then(|f| f.split('#').next()) {
+            let has_account = reports.iter().any(|r| r.id == quota_core::ProviderId::Agy
+                && r.snapshot.as_ref().is_some_and(|s| s.tightest_for_account(account).is_some()));
+            if !has_account {
+                active_filter = "all".to_string();
+            }
+        }
         let active_agy_account = resolve_active_agy_account(&reports, &settings.hidden_agy_accounts);
         AppSnapshot {
             overview: Overview::from_reports(&reports, &settings.thresholds),
@@ -268,6 +272,8 @@ mod tests {
     fn filter_hidden_agy_reports_removes_hidden_windows_and_accounts() {
         let mut snap = Snapshot::new(ProviderId::Agy, "antigravity_ls");
         snap.account = Some("a@example.com, b@example.com".to_string());
+        snap.account_plans.insert("a@example.com".into(), "Google AI Ultra".into());
+        snap.account_plans.insert("b@example.com".into(), "Google AI Pro".into());
         let mut w_a = QuotaWindow::new("a_gemini", Some(300), 10.0);
         w_a.account = Some("a@example.com".to_string());
         let mut w_b = QuotaWindow::new("b_gemini", Some(300), 20.0);
@@ -283,6 +289,8 @@ mod tests {
         let filtered = reports[0].snapshot.as_ref().unwrap();
         assert_eq!(filtered.account.as_deref(), Some("b@example.com"));
         assert_eq!(filtered.windows.len(), 1);
+        assert_eq!(filtered.account_plans.len(), 1);
+        assert_eq!(filtered.plan.as_deref(), Some("Google AI Pro"));
         assert_eq!(filtered.windows[0].account.as_deref(), Some("b@example.com"));
         assert_eq!(first_visible_agy_account(&reports).as_deref(), Some("b@example.com"));
     }

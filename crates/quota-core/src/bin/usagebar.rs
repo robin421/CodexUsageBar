@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::Utc;
 use quota_core::format::{countdown_window, window_name, Lang};
-use quota_core::{refresh_all, Ctx, Issue, Status};
+use quota_core::{refresh_all, Ctx, Issue, ProviderId, Status};
 
 #[tokio::main]
 async fn main() {
@@ -29,10 +29,22 @@ async fn main() {
     }
     let now = Utc::now();
     for r in reports.iter().filter(|r| has("--all") || r.visible()) {
-        let plan = r.snapshot.as_ref().and_then(|s| s.plan.clone()).unwrap_or_default();
+        let plan = if r.id == ProviderId::Agy {
+            ""
+        } else {
+            r.snapshot.as_ref().and_then(|s| s.plan.as_deref()).unwrap_or("")
+        };
         println!("\n{}  {}", r.name, plan);
         if let Some(s) = &r.snapshot {
+            let mut last_account = None;
             for w in &s.windows {
+                if r.id == ProviderId::Agy && w.account.as_deref() != last_account {
+                    last_account = w.account.as_deref();
+                    if let Some(account) = last_account {
+                        let plan = s.account_plans.get(account).map_or("", String::as_str);
+                        println!("  {account}  {plan}");
+                    }
+                }
                 println!(
                     "  {:<28} {:>5.1}% left   {}",
                     window_name(w, lang),

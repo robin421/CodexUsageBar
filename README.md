@@ -11,8 +11,7 @@
 
 - **自动发现已登录的工具**：直接复用本机 CLI / 应用的登录，不需要重新授权。
 - **剩余额度与重置时间**：每个额度窗口（5 小时、每日、每周、每月、按模型）都显示剩余百分比、倒计时和具体重置时刻。
-- **重置时间线**：未来 7 天内各服务额度何时恢复，一条时间轴看完。
-- **使用节奏**：进度条上的刻度表示按时间均匀消耗时“应剩”的位置；用得比节奏快会提示。
+- **使用节奏**：在重置时间旁显示当前消耗速度与匀速使用的差异。
 - **状态图标**：托盘圆环的长度等于全局最低余量，颜色随之变化（绿 / 琥珀 / 红），刷新失败时带红点角标。macOS 正常时使用模板图标融入菜单栏。
 - **预警通知**：低于 20% / 10%（可调）时发系统通知，同一重置周期内只提醒一次；额度重置后可选提醒。
 - **离线可用**：启动即显示上次的数据；网络失败时标记“数据已过期”而不是清空。
@@ -27,13 +26,15 @@
 |---|---|---|
 | **Codex** (ChatGPT) | `~/.codex/auth.json` → ChatGPT usage 接口；失败时回退到官方 `codex app-server` | 5 小时、每周额度，可用重置次数 |
 | **Claude Code** | `~/.claude/.credentials.json`，macOS 为钥匙串 `Claude Code-credentials` | 5 小时、每周、Opus / Sonnet 每周额度 |
-| **Gemini CLI** | `~/.gemini/oauth_creds.json` → Code Assist 配额接口 | 各模型每日剩余比例 |
+| **Antigravity** (Gemini) | 本地语言服务，或 Antigravity CLI 登录 → Google 额度和套餐接口 | 按账号显示套餐、各模型额度窗口和重置时间 |
 | **GitHub Copilot** | Copilot 编辑器插件登录或 `gh` CLI 登录 | Premium 请求、Chat / 补全月度额度 |
 | **OpenCode Go** (Beta) | `~/.local/share/opencode` 中的 CLI 登录 | 5 小时、每周、每月额度 |
 | **Cursor** (Beta) | Cursor 桌面应用的本地登录（`state.vscdb`） | 当月套餐用量、按量付费余额 |
 | **JetBrains AI** (Beta) | IDE 本地配额文件，无需联网 | 每月额度、充值余额 |
 | **Codebuff** (Beta) | `~/.config/manicode/credentials.json` | 额度与余额 |
 | OpenRouter、DeepSeek、Moonshot / Kimi、Z.ai / 智谱 GLM、MiniMax | 在设置中填写 API Key（或环境变量） | 余额、Coding Plan 额度 |
+
+Antigravity 的额度随账号、套餐、试用状态和模型变化。面板展示 Google 为当前账号返回的额度窗口与剩余比例。Google 未返回可识别的套餐时显示“套餐未确认”。[Google Antigravity 套餐说明](https://antigravity.google/docs/plans)
 
 没有登录的服务不会出现在面板里；可在 **设置 → 服务** 中查看检测状态、单独关闭某个服务。
 
@@ -42,7 +43,7 @@
 ## 隐私
 
 - 只读取本机已有的登录信息，直接请求各服务商的官方接口，不经过任何第三方服务器，没有统计或上报。
-- 凭据只读：不会改写 `auth.json`、`.credentials.json` 等文件。Claude Code 令牌过期时提示你运行一次 `claude` 让它自己刷新；Gemini 的令牌只在内存中刷新。
+- 凭据只读：不会改写 `auth.json`、`.credentials.json` 等文件。Claude Code 令牌过期时提示你运行一次 `claude` 让它自己刷新；Antigravity 的令牌刷新在内存中完成。
 - 与 v1 不同：为了支持多家服务，v2 会读取本地 OAuth 令牌（只读）来调用官方用量接口。
 - API Key 保存在本机配置文件中（Linux / macOS 权限为 600）：
   - Linux `~/.config/codexusagebar/config.json`
@@ -91,7 +92,7 @@ npm run check          # 前端类型检查
 
 ```
 crates/quota-core/       各服务的额度读取（纯 Rust，不依赖界面，可单测）
-  src/providers/         codex, claude, gemini, copilot, opencode, cursor, jetbrains, codebuff, keyed(API Key)
+  src/providers/         codex, claude, agy, copilot, opencode, cursor, jetbrains, codebuff, keyed(API Key)
   src/icon.rs            托盘图标绘制
   src/alerts.rs          预警去重
   src/bin/usagebar.rs    命令行

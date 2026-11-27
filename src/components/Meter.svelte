@@ -2,19 +2,17 @@
   import type { Level } from "../lib/types";
 
   let {
-    used = 0,
     remaining,
     level = "normal",
     label = "",
   }: {
-    used?: number;
-    remaining?: number;
+    remaining: number;
     level?: Level;
     label?: string;
   } = $props();
 
   const pct = $derived(
-    Math.max(0, Math.min(100, used ?? (remaining != null ? 100 - remaining : 0)))
+    Math.max(0, Math.min(100, remaining))
   );
 </script>
 
@@ -29,7 +27,6 @@
 >
   <div class="track">
     <div class="fill" style:width="{pct}%"></div>
-    <div class="thumb" style:left="clamp(4px, {pct}%, calc(100% - 4px))"></div>
   </div>
 </div>
 
@@ -49,28 +46,12 @@
     height: 100%;
     min-width: 0;
     border-radius: inherit;
-    background: var(--accent-fill);
+    background: var(--ok-fill);
     transition: width 400ms var(--ease);
   }
-  .thumb {
-    position: absolute;
-    top: 50%;
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: var(--accent-fill);
-    box-shadow: 0 0 0 1.5px var(--surface), 0 1px 2px rgba(0, 0, 0, 0.18);
-    transform: translate(-50%, -50%);
-    transition: left 400ms var(--ease);
-    pointer-events: none;
-  }
-
-  [data-level="warning"] .fill,
-  [data-level="warning"] .thumb {
-    background: var(--warn-fill);
-  }
-  [data-level="critical"] .fill,
-  [data-level="critical"] .thumb {
-    background: var(--crit-fill);
+  [data-level="warning"] .fill { background: var(--warn-fill); }
+  [data-level="critical"] .fill { background: var(--crit-fill); }
+  @media (prefers-reduced-motion: reduce) {
+    .fill { transition: none; }
   }
 </style>

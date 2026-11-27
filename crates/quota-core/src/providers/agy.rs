@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use chrono::{Duration, Utc};
+use futures::{stream, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -22,6 +23,7 @@ use crate::model::{ProviderId, QuotaWindow, Snapshot, WindowKind};
 use crate::util::parse_time;
 
 const CCPA_QUOTA_ENDPOINT: &str = "https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary";
+const CCPA_ACCOUNT_ENDPOINT: &str = "https://daily-cloudcode-pa.googleapis.com/v1internal:loadCodeAssist";
 const CCPA_DAILY_QUOTA_ENDPOINT: &str = "https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota";
 const GOOGLE_TOKEN_ENDPOINT: &str = "https://oauth2.googleapis.com/token";
 
@@ -96,102 +98,83 @@ struct GoogleTokenResp {
 
 pub async fn fetch(ctx: &Ctx) -> Result<Snapshot> {
     let accounts = load_all_accounts(ctx);
-    if accounts.is_empty() {
-        let agy_dir = ctx.home.join(".gemini/antigravity-cli");
-        let gemini_dir = ctx.home.join(".gemini");
-        if agy_dir.exists() || gemini_dir.exists() || ctx.find_bin("agy").is_some() {
+    let mut last_err = None;
+    let ls = resolve_and_fetch_ls(ctx).await;
+    let ls_account = ls.as_ref().map(|(_, email)| email.clone());
+    if accounts.is_empty() && ls.is_none() {
+        if ctx.home.join(".gemini/antigravity-cli").exists() || ctx.find_bin("agy").is_some() {
             return Err(FetchError::NotLoggedIn);
         }
         return Err(FetchError::NotDetected);
     }
 
-    let is_multi_account = accounts.len() > 1;
-
-    // 1. Try local Language Server (supporting environment vars, cached active LS, and auto-discovery)
-    let (ls_snap, ls_account) = match resolve_and_fetch_ls(ctx).await {
-        Some((snap, email)) => (Some(snap), email),
-        None => (None, None),
+    let mut combined = Snapshot::new(ProviderId::Agy, if ls.is_some() { "antigravity_ls" } else { "oauth" });
+    let mut account_names = Vec::new();
+    let ls_token = ls_account.as_ref().and_then(|email| {
+        accounts.iter().find(|(account, _)| account == email).map(|(_, token)| token.clone())
+    });
+    let oauth_accounts = accounts.into_iter().filter(|(email, _)| {
+        ls_account.as_deref() != Some(email)
+    }).collect::<Vec<_>>();
+    let oauth_snapshots = stream::iter(oauth_accounts)
+        .map(|(email, token)| {
+            let ctx = ctx.clone();
+            async move {
+                let result = fetch_ccpa_for_account(&ctx, &email, &token).await;
+                (email, result)
+            }
+        })
+        .buffered(4);
+    let ls_snapshot = async {
+        let (mut snap, email) = ls?;
+        if snap.plan.is_none() {
+            if let Some(token) = ls_token {
+                if let Ok(access_token) = ensure_valid_token(ctx, &token).await {
+                    snap.plan = fetch_account_plan(ctx, &access_token).await;
+                }
+            }
+        }
+        Some((snap, email))
     };
 
-    let mut combined = Snapshot::new(ProviderId::Agy, if ls_snap.is_some() { "antigravity_ls" } else { "oauth" });
-    let mut account_names = Vec::new();
-    let mut has_pro = false;
-    let mut last_err: Option<FetchError> = None;
-
-    if let Some(mut ls_s) = ls_snap {
-        let active_email = ls_account.clone().unwrap_or_else(|| {
-            accounts.first().map(|(e, _)| e.clone()).unwrap_or_else(|| "default".into())
-        });
-        let short_id = active_email.split('@').next().unwrap_or(&active_email).to_string();
-        account_names.push(active_email.clone());
-
-        if ls_s.plan.as_deref() == Some("Pro") {
-            has_pro = true;
-        }
-
-        for mut w in ls_s.windows.drain(..) {
-            w.account = Some(active_email.clone());
-            if is_multi_account {
-                let base = w.scope.clone().unwrap_or_else(|| "Default".into());
-                w.scope = Some(format!("{base} ({short_id})"));
-                w.id = format!("{short_id}_{}", w.id);
-            }
-            combined.windows.push(w);
+    let (ls_snapshot, oauth_snapshots) = tokio::join!(ls_snapshot, oauth_snapshots.collect::<Vec<_>>());
+    if let Some((snap, email)) = ls_snapshot {
+        append_account_snapshot(&mut combined, &mut account_names, &email, snap);
+    }
+    for (email, result) in oauth_snapshots {
+        match result {
+            Ok(snap) => append_account_snapshot(&mut combined, &mut account_names, &email, snap),
+            Err(err) => last_err = Some(err),
         }
     }
 
-    for (email, token_info) in &accounts {
-        if ls_account.as_deref() == Some(email.as_str()) {
-            continue;
-        }
+    let active_account = detect_active_account(ctx).or(ls_account);
+    finalize_combined_snapshot(combined, &account_names, last_err, active_account.as_deref())
+}
 
-        match fetch_ccpa_for_account(ctx, email, token_info).await {
-            Ok(mut snap) => {
-                account_names.push(email.clone());
-                if snap.plan.as_deref() == Some("Pro") {
-                    has_pro = true;
-                }
-                let short_id = email.split('@').next().unwrap_or(email);
-                for mut w in snap.windows.drain(..) {
-                    w.account = Some(email.clone());
-                    if is_multi_account {
-                        let base = w.scope.clone().unwrap_or_else(|| "Default".into());
-                        w.scope = Some(format!("{base} ({short_id})"));
-                        w.id = format!("{short_id}_{}", w.id);
-                    }
-                    combined.windows.push(w);
-                }
-            }
-            Err(err) => {
-                last_err = Some(err);
-            }
-        }
+fn append_account_snapshot(
+    combined: &mut Snapshot,
+    accounts: &mut Vec<String>,
+    email: &str,
+    snap: Snapshot,
+) {
+    accounts.push(email.to_string());
+    if let Some(plan) = snap.plan {
+        combined.account_plans.insert(email.to_string(), plan);
     }
-
-    let active_account = detect_active_account(ctx);
-    finalize_combined_snapshot(
-        combined,
-        &account_names,
-        has_pro,
-        is_multi_account,
-        last_err,
-        active_account.as_deref(),
-    )
+    combined.windows.extend(snap.windows.into_iter().map(|mut w| {
+        w.id = format!("{email}:{}", w.id);
+        w.account(email)
+    }));
 }
 
 fn finalize_combined_snapshot(
     mut combined: Snapshot,
     succeeded_accounts: &[String],
-    has_pro: bool,
-    _is_multi_account: bool,
     last_err: Option<FetchError>,
     active_account: Option<&str>,
 ) -> Result<Snapshot> {
-    if succeeded_accounts.is_empty() {
-        return Err(last_err.unwrap_or_else(|| FetchError::parse("no active quota buckets found")));
-    }
-
-    if combined.windows.is_empty() {
+    if succeeded_accounts.is_empty() || combined.windows.is_empty() {
         return Err(last_err.unwrap_or_else(|| FetchError::parse("no active quota buckets found")));
     }
 
@@ -200,8 +183,9 @@ fn finalize_combined_snapshot(
         ordered_accounts.sort_by_key(|a| a != active);
     }
     combined.account = Some(ordered_accounts.join(", "));
-    combined.plan = Some(if has_pro { "Pro".into() } else { "Antigravity".into() });
-
+    if let [email] = succeeded_accounts {
+        combined.plan = combined.account_plans.get(email).cloned();
+    }
     // Sort windows: active account first, then by account, scope, and shorter windows first.
     combined.windows.sort_by_key(|w| {
         (
@@ -304,36 +288,47 @@ pub fn format_dynamic_scope(group_name: &str, description: Option<&str>) -> Stri
     parts.join(" · ")
 }
 
-async fn get_ls_account_email(ctx: &Ctx, ls_addr: &str, csrf: &str) -> Option<String> {
-    // 1. Try GetUserStatus (direct email in userStatus.email)
-    let url_status = format!("http://{ls_addr}/exa.language_server_pb.LanguageServerService/GetUserStatus");
-    if let Ok(resp) = ctx
-        .http
-        .post(&url_status)
-        .header("Content-Type", "application/json")
-        .header("Connect-Protocol-Version", "1")
-        .header("x-codeium-csrf-token", csrf)
-        .body("{}")
-        .send()
-        .await
-    {
-        if resp.status().is_success() {
-            if let Ok(body) = resp.json::<Value>().await {
-                if let Some(email) = body
-                    .get("userStatus")
-                    .and_then(|u| u.get("email"))
-                    .and_then(|e| e.as_str())
-                {
-                    if !email.is_empty() {
-                        return Some(email.to_string());
-                    }
-                }
-            }
-        }
-    }
+fn rpc_payload(body: &Value) -> &Value {
+    body.get("response").unwrap_or(body)
+}
 
-    // 2. Fallback on GetLoadCodeAssist
-    let url = format!("http://{ls_addr}/exa.language_server_pb.LanguageServerService/GetLoadCodeAssist");
+fn nonempty(value: Option<&Value>) -> Option<&str> {
+    value.and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
+}
+
+fn tier_name(tier: &Value) -> Option<String> {
+    let known_name = match nonempty(tier.get("id")) {
+        Some("g1-ultra-tier" | "g1-ultra-lite-tier") => Some("Google AI Ultra"),
+        Some("g1-pro-tier") => Some("Google AI Pro"),
+        Some("g1-plus-tier") => Some("Google AI Plus"),
+        Some("free-tier") => Some("Free"),
+        _ => None,
+    };
+    known_name.or_else(|| nonempty(tier.get("name"))).map(str::to_string)
+}
+
+fn subscription_plan(body: &Value) -> Option<String> {
+    let payload = rpc_payload(body);
+    let status = payload.get("userStatus").unwrap_or(payload);
+    // planStatus.planInfo.planName can be "Pro" even for Google AI Ultra.
+    ["paidTier", "userTier", "currentTier"]
+        .into_iter()
+        .find_map(|key| status.get(key).and_then(tier_name))
+}
+
+fn load_code_assist_email(body: &Value) -> Option<String> {
+    let payload = rpc_payload(body);
+    ["paidTier", "currentTier"].into_iter().find_map(|key| {
+        let uri = nonempty(payload.get(key)?.get("upgradeSubscriptionUri"))?;
+        let url = reqwest::Url::parse(uri).ok()?;
+        url.query_pairs()
+            .find(|(key, email)| key.eq_ignore_ascii_case("email") && email.contains('@'))
+            .map(|(_, email)| email.into_owned())
+    })
+}
+
+async fn ls_rpc(ctx: &Ctx, addr: &str, csrf: &str, method: &str) -> Result<Value> {
+    let url = format!("http://{addr}/exa.language_server_pb.LanguageServerService/{method}");
     let resp = ctx
         .http
         .post(&url)
@@ -342,39 +337,9 @@ async fn get_ls_account_email(ctx: &Ctx, ls_addr: &str, csrf: &str) -> Option<St
         .header("x-codeium-csrf-token", csrf)
         .body("{}")
         .send()
-        .await
-        .ok()?;
-    if !resp.status().is_success() {
-        return None;
-    }
-    let body: Value = resp.json().await.ok()?;
-    let uri = body
-        .get("response")
-        .and_then(|r| r.get("currentTier"))
-        .and_then(|t| t.get("upgradeSubscriptionUri"))
-        .and_then(|u| u.as_str())?;
-    let re = regex::Regex::new(r"Email=([^&]+)").ok()?;
-    let caps = re.captures(uri)?;
-    let raw = caps.get(1)?.as_str();
-    Some(decode_percent(raw))
-}
-
-fn decode_percent(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut bytes = s.bytes();
-    while let Some(b) = bytes.next() {
-        if b == b'%' {
-            if let (Some(h1), Some(h2)) = (bytes.next(), bytes.next()) {
-                let hex_str = format!("{}{}", h1 as char, h2 as char);
-                if let Ok(num) = u8::from_str_radix(&hex_str, 16) {
-                    out.push(num as char);
-                    continue;
-                }
-            }
-        }
-        out.push(b as char);
-    }
-    out
+        .await?
+        .error_for_status()?;
+    Ok(resp.json().await?)
 }
 
 fn last_ls_file(ctx: &Ctx) -> PathBuf {
@@ -425,7 +390,7 @@ fn detect_latest_ls_port_from_log(ctx: &Ctx) -> Option<u16> {
     None
 }
 
-async fn resolve_and_fetch_ls(ctx: &Ctx) -> Option<(Snapshot, Option<String>)> {
+async fn resolve_and_fetch_ls(ctx: &Ctx) -> Option<(Snapshot, String)> {
     let mut candidates: Vec<(String, String)> = Vec::new();
 
     // 1. From environment variable (if currently set)
@@ -459,39 +424,35 @@ async fn resolve_and_fetch_ls(ctx: &Ctx) -> Option<(Snapshot, Option<String>)> {
 
     // Try candidates in order
     for (addr, csrf) in candidates {
-        if let Ok(snap) = fetch_from_ls(ctx, &addr, &csrf).await {
-            let email = get_ls_account_email(ctx, &addr, &csrf).await;
+        let (summary, status) = tokio::join!(
+            ls_rpc(ctx, &addr, &csrf, "RetrieveUserQuotaSummary"),
+            ls_rpc(ctx, &addr, &csrf, "GetUserStatus"),
+        );
+        let Ok(mut snap) = summary.and_then(|body| parse_quota_summary(&body)) else {
+            continue;
+        };
+        let (mut email, mut plan) = status.ok().map_or((None, None), |body| {
+            let payload = rpc_payload(&body);
+            let user = payload.get("userStatus").unwrap_or(payload);
+            (
+                nonempty(user.get("email")).map(str::to_string),
+                subscription_plan(&body),
+            )
+        });
+        if email.is_none() || plan.is_none() {
+            if let Ok(body) = ls_rpc(ctx, &addr, &csrf, "GetLoadCodeAssist").await {
+                email = email.or_else(|| load_code_assist_email(&body));
+                plan = plan.or_else(|| subscription_plan(&body));
+            }
+        }
+        if let Some(email) = email {
+            snap.plan = plan;
             save_last_ls(ctx, &addr, &csrf);
             return Some((snap, email));
         }
     }
 
     None
-}
-
-async fn fetch_from_ls(ctx: &Ctx, ls_addr: &str, csrf: &str) -> Result<Snapshot> {
-    let url = format!("http://{ls_addr}/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary");
-    let resp = ctx
-        .http
-        .post(&url)
-        .header("Content-Type", "application/json")
-        .header("Connect-Protocol-Version", "1")
-        .header("x-codeium-csrf-token", csrf)
-        .body("{}")
-        .send()
-        .await?;
-
-    if !resp.status().is_success() {
-        return Err(FetchError::Http {
-            status: resp.status().as_u16(),
-            body: resp.text().await.unwrap_or_default(),
-        });
-    }
-
-    let body: Value = resp.json().await?;
-    let mut snap = parse_quota_summary(&body)?;
-    snap.source = "antigravity_ls".into();
-    Ok(snap)
 }
 
 #[cfg(test)]
@@ -840,6 +801,31 @@ fn should_keep_daily_window(summary: &[QuotaWindow], daily: &QuotaWindow) -> boo
     !scope_already_covered(summary, scope)
 }
 
+async fn fetch_account_plan(ctx: &Ctx, access_token: &str) -> Option<String> {
+    let body: Value = ctx
+        .http
+        .post(CCPA_ACCOUNT_ENDPOINT)
+        .timeout(std::time::Duration::from_secs(6))
+        .bearer_auth(access_token)
+        .header("User-Agent", ccpa_user_agent())
+        .json(&serde_json::json!({
+            "metadata": {
+                "ideType": "ANTIGRAVITY",
+                "platform": "PLATFORM_UNSPECIFIED",
+                "pluginType": "GEMINI"
+            }
+        }))
+        .send()
+        .await
+        .ok()?
+        .error_for_status()
+        .ok()?
+        .json()
+        .await
+        .ok()?;
+    subscription_plan(&body)
+}
+
 async fn fetch_ccpa_for_account(ctx: &Ctx, email: &str, token_info: &StoredToken) -> Result<Snapshot> {
     let mut active_token = ensure_valid_token(ctx, token_info).await?;
 
@@ -891,7 +877,11 @@ async fn fetch_ccpa_for_account(ctx: &Ctx, email: &str, token_info: &StoredToken
     let mut snap = parse_quota_summary(&body)?;
     snap.account = Some(email.to_string());
 
-    let daily_windows = fetch_daily_quotas(ctx, &active_token).await;
+    let (plan, daily_windows) = tokio::join!(
+        fetch_account_plan(ctx, &active_token),
+        fetch_daily_quotas(ctx, &active_token),
+    );
+    snap.plan = plan;
     for w in daily_windows {
         if should_keep_daily_window(&snap.windows, &w) {
             snap.windows.push(w);
@@ -1197,8 +1187,6 @@ pub fn parse_quota_summary(body: &Value) -> Result<Snapshot> {
         .and_then(|g| g.as_array())
         .ok_or_else(|| FetchError::parse("missing groups array in quota summary"))?;
 
-    let mut has_pro_bucket = false;
-
     for group in groups {
         let group_name = group.get("displayName").and_then(|d| d.as_str()).unwrap_or("Antigravity");
         let description = group.get("description").and_then(|d| d.as_str());
@@ -1229,10 +1217,6 @@ pub fn parse_quota_summary(body: &Value) -> Result<Snapshot> {
                     _ => (None, WindowKind::Other),
                 };
 
-                if bucket_id.starts_with("3p-") || is_argon {
-                    has_pro_bucket = true;
-                }
-
                 snap.windows.push(
                     QuotaWindow::new(bucket_id, window_mins, used_percent)
                         .kind(kind)
@@ -1249,8 +1233,6 @@ pub fn parse_quota_summary(body: &Value) -> Result<Snapshot> {
 
     // Sort windows: shorter windows (session 5h) first, then weekly, grouped by scope
     snap.windows.sort_by_key(|w| (w.scope.clone(), w.window_mins.unwrap_or(u32::MAX)));
-
-    snap.plan = Some(if has_pro_bucket { "Pro".into() } else { "Antigravity".into() });
 
     Ok(snap)
 }
@@ -1316,6 +1298,61 @@ mod tests {
     use super::*;
 
     #[test]
+    fn subscription_prefers_google_tier_over_generic_plan_and_free_current_tier() {
+        let status = serde_json::json!({
+            "response": { "userStatus": {
+                "planStatus": { "planInfo": { "planName": "Pro" } },
+                "userTier": { "name": "Google AI Ultra" }
+            }}
+        });
+        assert_eq!(subscription_plan(&status).as_deref(), Some("Google AI Ultra"));
+
+        let oauth = serde_json::json!({
+            "response": {
+                "paidTier": { "id": "g1-ultra-lite-tier" },
+                "currentTier": { "id": "free-tier" }
+            }
+        });
+        assert_eq!(subscription_plan(&oauth).as_deref(), Some("Google AI Ultra"));
+        assert_eq!(
+            subscription_plan(&serde_json::json!({"currentTier": {"id": "free-tier"}})).as_deref(),
+            Some("Free")
+        );
+        assert_eq!(
+            subscription_plan(&serde_json::json!({"paidTier": {"id": "g1-pro-tier"}})).as_deref(),
+            Some("Google AI Pro")
+        );
+        assert_eq!(
+            subscription_plan(&serde_json::json!({"paidTier": {"id": "g1-plus-tier"}})).as_deref(),
+            Some("Google AI Plus")
+        );
+        let legacy = serde_json::json!({"userStatus": {"planStatus": {"planInfo": {"planName": "Pro"}}}});
+        assert_eq!(subscription_plan(&legacy), None);
+    }
+
+    #[test]
+    fn accounts_with_the_same_email_prefix_keep_their_own_plans_and_quotas() {
+        let mut combined = Snapshot::new(ProviderId::Agy, "oauth");
+        let mut accounts = Vec::new();
+        for (email, plan, used) in [
+            ("dev@example.com", "Google AI Ultra", 40.0),
+            ("dev@example.org", "Google AI Pro", 90.0),
+        ] {
+            let mut snap = Snapshot::new(ProviderId::Agy, "oauth");
+            snap.plan = Some(plan.to_string());
+            snap.windows.push(QuotaWindow::new("gemini-weekly", Some(10080), used));
+            append_account_snapshot(&mut combined, &mut accounts, email, snap);
+        }
+        let snap = finalize_combined_snapshot(combined, &accounts, None, None).unwrap();
+        assert_eq!(snap.plan, None);
+        assert_eq!(snap.account_plans["dev@example.com"], "Google AI Ultra");
+        assert_eq!(snap.account_plans["dev@example.org"], "Google AI Pro");
+        assert_ne!(snap.windows[0].id, snap.windows[1].id);
+        assert_eq!(snap.tightest_for_account("dev@example.com").unwrap().used_percent, 40.0);
+        assert_eq!(snap.tightest_for_account("dev@example.org").unwrap().used_percent, 90.0);
+    }
+
+    #[test]
     fn parses_connect_rpc_ls_response() {
         let fixture = serde_json::json!({
             "response": {
@@ -1365,7 +1402,7 @@ mod tests {
 
         let s = parse_quota_summary(&fixture).expect("parsed");
         assert_eq!(s.provider, ProviderId::Agy);
-        assert_eq!(s.plan.as_deref(), Some("Pro"));
+        assert_eq!(s.plan, None);
         // 3 buckets because 3p-5h disabled is skipped
         assert_eq!(s.windows.len(), 3);
 
@@ -1431,7 +1468,7 @@ mod tests {
         assert_eq!(s.windows[0].scope.as_deref(), Some("Gemini 4 Argon"));
         assert_eq!(s.windows[0].id, "gemini-argon-wtu-weekly");
         assert_eq!(s.windows[0].remaining_percent(), 0.0);
-        assert_eq!(s.plan.as_deref(), Some("Pro"));
+        assert_eq!(s.plan, None);
     }
 
     #[test]
@@ -1444,7 +1481,7 @@ mod tests {
         claude_w.account = Some(email.to_string());
         snap.windows.push(claude_w);
 
-        let snap = finalize_combined_snapshot(snap, &[email.to_string()], true, true, None, Some(email)).expect("ok");
+        let snap = finalize_combined_snapshot(snap, &[email.to_string()], None, Some(email)).expect("ok");
 
         assert_eq!(snap.windows.len(), 1);
         assert!(snap.windows.iter().all(|w| !w.scope.as_deref().is_some_and(is_argon_scope)));
@@ -1501,8 +1538,6 @@ mod tests {
         let err = finalize_combined_snapshot(
             combined,
             &[],
-            false,
-            true,
             Some(FetchError::AuthExpired),
             None,
         )
@@ -1513,7 +1548,7 @@ mod tests {
     #[test]
     fn finalize_returns_parse_err_when_no_account_succeeded_and_no_last_err() {
         let combined = Snapshot::new(ProviderId::Agy, "oauth");
-        let err = finalize_combined_snapshot(combined, &[], false, false, None, None)
+        let err = finalize_combined_snapshot(combined, &[], None, None)
             .expect_err("must return parse error when no accounts succeeded");
         assert!(matches!(err, FetchError::Parse(_)));
     }
@@ -1531,15 +1566,13 @@ mod tests {
         let snap = finalize_combined_snapshot(
             combined,
             &succeeded,
-            true,
-            true,
             Some(FetchError::AuthExpired),
             None,
         )
         .expect("should succeed for valid account");
 
         assert_eq!(snap.account.as_deref(), Some("ok@example.com"));
-        assert_eq!(snap.plan.as_deref(), Some("Pro"));
+        assert_eq!(snap.plan, None);
         assert!(snap.windows.iter().all(|w| w.account.as_deref() == Some("ok@example.com")));
         assert_eq!(snap.windows.len(), 1, "must not invent Gemini or Claude rows the provider did not return");
         assert!(snap.windows.iter().all(|w| w.scope.as_deref() != Some("Gemini Models")));
@@ -1568,8 +1601,6 @@ mod tests {
         let snap = finalize_combined_snapshot(
             combined,
             &succeeded,
-            true,
-            true,
             None,
             Some("robinsonwen421@gmail.com"),
         )
@@ -1944,7 +1975,7 @@ mod tests {
         c_wk.account = Some(email.to_string());
 
         snap.windows.extend([g_5h, g_wk, argon, c_5h, c_wk]);
-        let snap = finalize_combined_snapshot(snap, &[email.to_string()], true, false, None, Some(email)).expect("ok");
+        let snap = finalize_combined_snapshot(snap, &[email.to_string()], None, Some(email)).expect("ok");
 
         assert_eq!(snap.windows.len(), 5, "real windows stay, missing siblings are not invented");
     }

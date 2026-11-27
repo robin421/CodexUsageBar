@@ -2,11 +2,11 @@
   import Icon from "./Icon.svelte";
   import Meter from "./Meter.svelte";
   import Monogram from "./Monogram.svelte";
-  import { amounts, formatSubLine, isResetSoon, levelOf, money, representativeScope, windowName } from "../lib/format";
+  import { amounts, formatSubLine, isResetSoon, levelOf, money, remaining, representativeScope, windowName } from "../lib/format";
   import { t } from "../lib/i18n";
   import { api } from "../lib/api";
   import { getDealUrl } from "../lib/affiliate";
-  import type { Issue, Lang, ProviderReport, Thresholds } from "../lib/types";
+  import type { Issue, Lang, ProviderReport, QuotaWindow, Thresholds } from "../lib/types";
 
   let {
     report,
@@ -17,7 +17,6 @@
     selectedAccount = null,
     activeAgyAccount = null,
     onSelectAccount,
-    onSwitchAccount,
     onRetry,
   }: {
     report: ProviderReport;
@@ -28,35 +27,41 @@
     selectedAccount?: string | null;
     activeAgyAccount?: string | null;
     onSelectAccount?: (email: string) => void;
-    onSwitchAccount?: (email: string) => void;
     onRetry: () => void;
   } = $props();
 
   const snap = $derived(report.snapshot);
   let copied = $state(false);
 
-  const displayWindows = $derived.by(() => {
-    if (!snap) return [];
-    let list = snap.windows;
-    if (report.id === "agy" && selectedAccount && selectedAccount !== "all") {
-      const short = selectedAccount.split("@")[0];
-      list = list.filter((w) => w.account === selectedAccount || w.scope?.includes(short));
+  const isAgy = $derived(report.id === "agy");
+  const currentAccount = $derived(isAgy ? (selectedAccount ?? accounts[0] ?? null) : (snap?.account ?? null));
+  const plan = $derived(isAgy
+    ? (currentAccount ? snap?.account_plans?.[currentAccount] : null)
+    : snap?.plan);
+
+  const quotaGroups = $derived.by(() => {
+    const groups = new Map<string, QuotaWindow[]>();
+    const legacySuffix = currentAccount ? ` (${currentAccount.split("@")[0]})` : "";
+    for (const w of snap?.windows ?? []) {
+      if (isAgy && currentAccount) {
+        const belongsToAccount = w.account
+          ? w.account === currentAccount
+          : snap?.account === currentAccount || w.scope?.endsWith(legacySuffix);
+        if (!belongsToAccount) continue;
+      }
+      const scope = w.scope ?? "";
+      const label = isAgy && legacySuffix && scope.endsWith(legacySuffix)
+        ? scope.slice(0, -legacySuffix.length)
+        : scope;
+      const group = groups.get(label);
+      if (group) group.push(w);
+      else groups.set(label, [w]);
     }
-    return list;
+    return Array.from(groups, ([scope, windows]) => ({
+      scope,
+      windows: windows.sort((a, b) => (a.window_mins ?? Infinity) - (b.window_mins ?? Infinity)),
+    }));
   });
-
-  const currentAccount = $derived(
-    report.id === "agy" && selectedAccount && selectedAccount !== "all"
-      ? selectedAccount
-      : (snap?.account || null)
-  );
-
-  function cleanScope(scope: string | null | undefined, acc: string | null): string {
-    if (!scope) return "";
-    if (!acc) return scope;
-    const short = acc.split("@")[0];
-    return scope.replace(` (${short})`, "").trim();
-  }
 
   async function copy(cmd: string) {
     await api.copy(cmd);
@@ -91,41 +96,29 @@
 
 <section class="provider" aria-labelledby="p-{report.id}">
   <header>
-    <div class="header-content">
-      <div class="service-row">
-        <Monogram id={report.id} />
-        <h3 id="p-{report.id}">
-          {report.name}
-          {#if snap?.plan}<span class="plan-badge">{snap.plan}</span>{/if}
-          {#if report.beta}<span class="beta">{$t("beta")}</span>{/if}
-        </h3>
-
-        {#if report.id === "agy" && accounts.length > 1}
-          <div class="account-switcher" role="tablist">
-            {#each accounts as acc (acc)}
-              {@const isSelected = selectedAccount === acc}
-              <button
-                type="button"
-                class="acc-chip"
-                class:selected={isSelected}
-                role="tab"
-                aria-selected={isSelected}
-                onclick={() => onSelectAccount?.(acc)}
-                title={acc}
-              >
-                {acc.split('@')[0]}
-              </button>
-            {/each}
-          </div>
-        {/if}
-      </div>
-
-      {#if currentAccount}
-        <div class="account-row">
-          <span class="account" title={currentAccount}>{currentAccount}</span>
-        </div>
+    <div class="service-row">
+      <Monogram id={report.id} />
+      <h3 id="p-{report.id}">{report.name}</h3>
+      {#if report.beta}<span class="beta">{$t("beta")}</span>{/if}
+      {#if plan || (isAgy && snap && currentAccount)}
+        <span class="plan-badge" class:confirmed={Boolean(plan)}>{plan || $t("planUnknown")}</span>
       {/if}
     </div>
+
+    {#if isAgy && accounts.length > 1}
+      <div class="account-row">
+        <label for="agy-account">{$t("accountLabel")}</label>
+        <select id="agy-account" value={currentAccount} onchange={(e) => onSelectAccount?.(e.currentTarget.value)}>
+          {#each accounts as acc (acc)}
+            <option value={acc}>{acc}{acc === activeAgyAccount ? ` ${$t("cliActiveSuffix")}` : ""}</option>
+          {/each}
+        </select>
+      </div>
+    {:else if currentAccount}
+      <div class="account-row">
+        <span class="account" title={currentAccount}>{currentAccount}</span>
+      </div>
+    {/if}
   </header>
 
   {#if report.status === "stale" && report.issue}
@@ -136,41 +129,42 @@
   {/if}
 
   {#if snap}
-    {#if displayWindows.length === 0 && snap.balances.length === 0}
+    {#if quotaGroups.length === 0 && snap.balances.length === 0}
       <p class="muted">{$t("noWindows")}</p>
     {/if}
-    {#each displayWindows as w (w.id)}
-      {@const level = levelOf(w, thresholds)}
-      {@const amt = amounts(w, lang)}
-      {@const cleanedScope = cleanScope(w.scope, report.id === "agy" ? selectedAccount : null)}
-      {@const shownScope = representativeScope(cleanedScope)}
-      <div class="window" data-level={level}>
-        <div class="row">
-          <span class="name">
-            {#if cleanedScope}
-              <span class="model-title" title={cleanedScope}>{shownScope}</span>
-            {/if}
-            <span class="window-kind">{windowName(w, lang)}</span>
-          </span>
-          <span class="pct">{$t("usedPct", { pct: Math.round(w.used_percent) })}</span>
-        </div>
-        <Meter used={w.used_percent} {level} label={shownScope || windowName(w, lang)} />
-        <div class="row sub">
-          <span class="when" class:soon={isResetSoon(w.resets_at, now)}>{formatSubLine(w, now, lang)}</span>
-          {#if w.used_percent >= 80}
-            <button
-              type="button"
-              class="deal-alert-link"
-              onclick={() => api.openUrl(getDealUrl(report.id, 'quota_alert', lang, { usedPercent: w.used_percent, scope: w.scope ?? undefined }))}
-              title={$t("dealAlert")}
-            >
-              {$t("dealAlert")}
-            </button>
-          {/if}
-          {#if amt}
-            <span class="right">{amt}</span>
-          {/if}
-        </div>
+    {#each quotaGroups as { scope, windows } (scope)}
+      <div class="quota-group">
+        {#if scope}
+          <h4 title={scope}>{isAgy ? scope : representativeScope(scope)}</h4>
+        {/if}
+        {#each windows as w (w.id)}
+          {@const level = levelOf(w, thresholds)}
+          {@const amt = amounts(w, lang)}
+          {@const resetDetails = formatSubLine(w, now, lang)}
+          <div class="window" data-level={level}>
+            <div class="row">
+              <span class="window-kind">{windowName(w, lang)}</span>
+              <span class="pct">{$t("remainingPct", { pct: Math.round(remaining(w)) })}</span>
+            </div>
+            <Meter remaining={remaining(w)} {level} label={scope ? `${scope} · ${windowName(w, lang)}` : windowName(w, lang)} />
+            <div class="row sub">
+              <span class="when" title={resetDetails} class:soon={isResetSoon(w.resets_at, now)}>{resetDetails}</span>
+              {#if w.used_percent >= 80}
+                <button
+                  type="button"
+                  class="deal-alert-link"
+                  onclick={() => api.openUrl(getDealUrl(report.id, 'quota_alert', lang, { usedPercent: w.used_percent, scope: scope || undefined }))}
+                  title={$t("dealAlert")}
+                >
+                  {$t("dealAlert")}
+                </button>
+              {/if}
+              {#if amt}
+                <span class="right">{amt}</span>
+              {/if}
+            </div>
+          </div>
+        {/each}
       </div>
     {/each}
     {#each snap.balances as b (b.id)}
@@ -218,11 +212,6 @@
   header {
     margin-bottom: var(--s-3);
   }
-  .header-content {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-  }
   .service-row {
     display: flex;
     align-items: center;
@@ -232,15 +221,29 @@
   .account-row {
     display: flex;
     align-items: center;
-    padding-left: 0;
+    gap: var(--s-2);
+    margin-top: var(--s-2);
+    color: var(--ink-2);
+    font-size: var(--fs-xs);
+  }
+  .account-row select {
+    flex: 1;
     min-width: 0;
+    text-overflow: ellipsis;
+    padding: 5px var(--s-2);
+    border: 1px solid var(--line-strong);
+    border-radius: var(--r-md);
+    background: var(--paper);
+    color: var(--ink);
+    font: inherit;
+  }
+  .account-row select:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
   }
   h3 {
-    display: flex;
-    align-items: center;
-    gap: 6px;
     margin: 0;
-    font-size: var(--fs-md);
+    font-size: var(--fs-lg);
     font-weight: 600;
     line-height: var(--lh-tight);
   }
@@ -254,45 +257,21 @@
     color: var(--ink-3);
   }
   .plan-badge {
-    padding: 0 5px;
-    border-radius: var(--r-sm);
-    background: var(--inset);
-    font-size: 10px;
-    font-weight: 600;
-    line-height: 16px;
-    color: var(--ink-2);
-  }
-  .account-switcher {
-    display: inline-flex;
-    align-items: center;
-    background: var(--inset);
-    padding: 2px;
-    border-radius: var(--r-md);
-    gap: 2px;
     margin-left: auto;
-  }
-  .acc-chip {
-    display: inline-flex;
-    align-items: center;
-    padding: 2px 8px;
-    border: none;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding: 2px var(--s-2);
     border-radius: var(--r-sm);
-    background: transparent;
-    color: var(--ink-2);
+    background: var(--inset);
     font-size: var(--fs-xs);
-    font-weight: 500;
-    line-height: 16px;
-    cursor: pointer;
-    transition: background 0.12s ease, color 0.12s ease, box-shadow 0.12s ease;
-  }
-  .acc-chip:hover {
-    color: var(--ink);
-  }
-  .acc-chip.selected {
-    background: var(--paper);
-    color: var(--ink);
     font-weight: 600;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+    color: var(--ink-2);
+  }
+  .plan-badge.confirmed {
+    background: var(--accent-wash);
+    color: var(--accent);
   }
   .account {
     overflow: hidden;
@@ -318,10 +297,21 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .window + .window {
+  .quota-group + .quota-group {
     margin-top: var(--s-3);
+    padding-top: var(--s-3);
+    border-top: 1px solid var(--line);
   }
-  .window + .balance {
+  h4 {
+    margin: 0 0 var(--s-2);
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    color: var(--ink);
+  }
+  .window + .window {
+    margin-top: var(--s-2);
+  }
+  .quota-group + .balance {
     margin-top: var(--s-3);
   }
   .balance + .balance {
@@ -333,29 +323,15 @@
     gap: var(--s-2);
     margin-bottom: 5px;
   }
-  .name {
-    flex: 1;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-    font-size: var(--fs-sm);
-    color: var(--ink-2);
-  }
-  .model-title {
-    font-weight: 600;
-    color: var(--ink);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
   .window-kind {
-    color: var(--ink-3);
-    font-size: var(--fs-xs);
-    white-space: nowrap;
+    flex: 1;
+    color: var(--ink-2);
+    font-size: var(--fs-sm);
   }
   .pct {
-    font-size: var(--fs-md);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+    font-size: var(--fs-sm);
     font-weight: 600;
   }
   [data-level="warning"] .pct { color: var(--warn); }

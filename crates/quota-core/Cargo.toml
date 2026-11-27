@@ -3,7 +3,7 @@ name = "quota-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Reads AI coding tool quotas (Codex, Claude Code, Gemini CLI, Copilot, ...) from local logins"
+description = "Reads AI coding tool quotas (Codex, Claude Code, Antigravity, Copilot, ...) from local logins"
 
 [lib]
 name = "quota_core"

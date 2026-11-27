@@ -67,11 +67,16 @@ function scenario(name: string): ProviderReport[] {
           plan: "Claude Max", account: "maya.chen@studio.io",
           windows: [w("five_hour", 300, 47, 1.6 * H), w("seven_day", 10080, 68, 39 * H), w("seven_day_opus", 10080, 84, 39 * H, { scope: "Opus" })],
         }),
-        report("gemini", "ok", {
-          plan: "Google AI Pro", account: "maya.chen@gmail.com",
+        report("agy", "ok", {
+          account: "dev@example.com, dev@example.org, team@example.net",
+          account_plans: { "dev@example.com": "Google AI Ultra", "dev@example.org": "Google AI Pro" },
           windows: [
-            w("model:gemini-2.5-pro", 1440, 62, 9.5 * H, { scope: "gemini-2.5-pro" }),
-            w("model:gemini-2.5-flash", 1440, 12, 9.5 * H, { scope: "gemini-2.5-flash" }),
+            w("ultra:gemini-5h", 300, 35, 2.4 * H, { scope: "Gemini 4 Neon · Carbon · Hydrogen", account: "dev@example.com" }),
+            w("ultra:gemini-weekly", 10080, 52, 89 * H, { scope: "Gemini 4 Neon · Carbon · Hydrogen", account: "dev@example.com" }),
+            w("ultra:3p-weekly", 10080, 21, 72 * H, { scope: "Claude Opus 5.5 · GPT-OSS 120B", account: "dev@example.com" }),
+            w("pro:gemini-5h", 300, 25, 3 * H, { scope: "Gemini 4 Hydrogen", account: "dev@example.org" }),
+            w("pro:gemini-weekly", 10080, 90, 31 * H, { scope: "Gemini 4 Hydrogen", account: "dev@example.org" }),
+            w("team:gemini-weekly", 10080, 10, 110 * H, { scope: "Gemini 4 Hydrogen", account: "team@example.net" }),
           ],
         }),
         report("copilot", "ok", {
@@ -152,7 +157,7 @@ export const mockBackend = {
         return [
           { label: "codex CLI", value: "/opt/homebrew/bin/codex" },
           { label: "claude CLI", value: "/Users/maya/.local/bin/claude" },
-          { label: "gemini CLI", value: "/opt/homebrew/bin/gemini" },
+          { label: "agy CLI", value: "/Users/maya/.local/bin/agy" },
           { label: "gh CLI", value: "/opt/homebrew/bin/gh" },
           { label: "opencode CLI", value: null },
           { label: "codebuff CLI", value: null },

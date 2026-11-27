@@ -8,7 +8,7 @@
   import { hhmm } from "../lib/format";
   import { t } from "../lib/i18n";
   import { getDealUrl } from "../lib/affiliate";
-  import type { AppSnapshot, ProviderReport } from "../lib/types";
+  import type { AppSnapshot } from "../lib/types";
 
   let { snap }: { snap: AppSnapshot } = $props();
 
@@ -69,7 +69,7 @@
     lastSyncedFilter = filter;
     if (filter && filter.startsWith("account:")) {
       const email = filter.replace("account:", "").split("#")[0];
-      if (email && email !== untrack(() => selectedAccount)) {
+      if (agyAccounts.includes(email) && email !== untrack(() => selectedAccount)) {
         selectedAccount = email;
       }
     }
@@ -79,10 +79,6 @@
     lastSyncedFilter = `account:${email}`;
     selectedAccount = email;
     api.setActiveFilter(`account:${email}`);
-  }
-
-  function handleSwitchAccount(email: string) {
-    api.switchAgyAccount(email);
   }
 
   let body: HTMLElement | undefined = $state();
@@ -147,7 +143,6 @@
             {selectedAccount}
             activeAgyAccount={snap.active_agy_account}
             onSelectAccount={handleSelectAccount}
-            onSwitchAccount={handleSwitchAccount}
             onRetry={refresh}
           />
         {/each}
@@ -211,8 +206,9 @@
   }
   .list {
     background: var(--surface);
-    border-top: 1px solid var(--line);
-    border-bottom: 1px solid var(--line);
+    border: 1px solid var(--line);
+    border-radius: var(--r-lg);
+    margin: 0 var(--s-2) var(--s-2);
   }
   footer {
     flex: none;

@@ -34,6 +34,7 @@ export interface Snapshot {
   provider: ProviderId;
   account: string | null;
   plan: string | null;
+  account_plans?: Record<string, string>;
   windows: QuotaWindow[];
   balances: Balance[];
   source: string;

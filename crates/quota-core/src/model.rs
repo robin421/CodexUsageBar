@@ -328,6 +328,8 @@ pub struct Snapshot {
     pub provider: ProviderId,
     pub account: Option<String>,
     pub plan: Option<String>,
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub account_plans: std::collections::BTreeMap<String, String>,
     pub windows: Vec<QuotaWindow>,
     pub balances: Vec<Balance>,
     /// Which data path produced this snapshot ("oauth", "app-server", "api", "local").
@@ -341,6 +343,7 @@ impl Snapshot {
             provider,
             account: None,
             plan: None,
+            account_plans: Default::default(),
             windows: Vec::new(),
             balances: Vec::new(),
             source: source.to_string(),
@@ -382,12 +385,14 @@ impl Snapshot {
 
     /// The bottleneck window for a specific account.
     pub fn tightest_for_account(&self, account: &str) -> Option<&QuotaWindow> {
-        let short = account.split('@').next().unwrap_or(account);
+        let legacy_suffix = format!(" ({})", account.split('@').next().unwrap_or(account));
         let acc_windows: Vec<_> = self.windows
             .iter()
             .filter(|w| {
-                w.account.as_deref().is_some_and(|a| a == account || a.split('@').next() == Some(short))
-                    || w.scope.as_deref().is_some_and(|s| s.contains(short))
+                w.account.as_deref().map_or_else(
+                    || w.scope.as_deref().is_some_and(|s| s.ends_with(&legacy_suffix)),
+                    |a| a == account,
+                )
             })
             .collect();
 
@@ -404,12 +409,14 @@ impl Snapshot {
 
     /// The bottleneck window for a specific account and scope keyword.
     pub fn tightest_for_account_and_scope(&self, account: &str, keyword: &str) -> Option<&QuotaWindow> {
-        let short = account.split('@').next().unwrap_or(account);
+        let legacy_suffix = format!(" ({})", account.split('@').next().unwrap_or(account));
         let acc_windows: Vec<_> = self.windows
             .iter()
             .filter(|w| {
-                let matches_acc = w.account.as_deref().is_some_and(|a| a == account || a.split('@').next() == Some(short))
-                    || w.scope.as_deref().is_some_and(|s| s.contains(short));
+                let matches_acc = w.account.as_deref().map_or_else(
+                    || w.scope.as_deref().is_some_and(|s| s.ends_with(&legacy_suffix)),
+                    |a| a == account,
+                );
                 let matches_kw = keyword.is_empty() || w.scope.as_deref().is_some_and(|s| s.contains(keyword));
                 matches_acc && matches_kw
             })
@@ -554,16 +561,16 @@ impl Overview {
             if let Some(s) = r.snapshot.as_ref() {
                 // If a snapshot has multiple distinct scopes (e.g. Antigravity with Gemini Flash, Argon 4, Claude):
                 // evaluate the bottleneck for each model/scope independently.
-                let scopes: std::collections::HashSet<_> = s.windows.iter().filter_map(|w| w.scope.as_deref()).collect();
+                let scopes: std::collections::HashSet<_> = s.windows.iter()
+                    .map(|w| (w.account.as_deref(), w.scope.as_deref()))
+                    .collect();
                 if scopes.len() > 1 {
-                    for scope in scopes {
+                    for (account, scope) in scopes {
                         if let Some(w) = s.windows.iter()
-                            .filter(|w| w.scope.as_deref() == Some(scope))
+                            .filter(|w| w.account.as_deref() == account && w.scope.as_deref() == scope)
+                            .filter(|w| !is_unallocated(w))
                             .min_by(|a, b| a.remaining_percent().total_cmp(&b.remaining_percent()))
                         {
-                            if is_unallocated(w) {
-                                continue;
-                            }
                             all_bottlenecks.push((r.id, w));
                             if w.remaining_percent() > 0.0 {
                                 usable_windows.push((r.id, w));
