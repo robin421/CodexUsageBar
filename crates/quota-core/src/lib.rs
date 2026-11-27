@@ -109,6 +109,19 @@ mod tests {
     }
 
     #[test]
+    fn overview_includes_exhausted_quotas_even_when_other_windows_are_available() {
+        let mut codex = Snapshot::new(ProviderId::Codex, "oauth");
+        codex.windows.push(QuotaWindow::new("exhausted", Some(300), 100.0));
+        codex.windows.push(QuotaWindow::new("weekly", Some(10080), 35.0));
+        let reports = [report_from(ProviderId::Codex, Ok(codex), None)];
+        let overview = Overview::from_reports(&reports, &Thresholds::default());
+
+        assert_eq!(overview.min_remaining, Some(0.0));
+        assert_eq!(overview.level, Some(Level::Critical));
+        assert_eq!(overview.tightest_window.unwrap().id, "exhausted");
+    }
+
+    #[test]
     fn tightest_for_account_skips_unallocated_models() {
         let mut s = Snapshot::new(ProviderId::Agy, "oauth");
         // Gemini Models 100%

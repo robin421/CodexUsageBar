@@ -1,6 +1,7 @@
 // Browser-only stand-in for the Tauri backend so every UI state can be previewed and screenshotted.
 // Pick a scenario with ?mock=rich|calm|critical|empty|loading|failed, theme with ?theme=light|dark.
 
+import { isUnallocated } from "./format";
 import type { AppSnapshot, DiagnosticEntry, Lang, ProviderId, ProviderReport, QuotaWindow, SettingsView, Snapshot } from "./types";
 
 const H = 3600_000;
@@ -52,7 +53,7 @@ function scenario(name: string): ProviderReport[] {
     case "critical":
       return [
         report("claude", "ok", { plan: "Claude Pro", account: "dev@studio.io", windows: [w("five_hour", 300, 96, 0.6 * H), w("seven_day", 10080, 88, 30 * H)] }),
-        report("codex", "ok", { plan: "ChatGPT Plus", windows: [w("primary", 300, 71, 2.2 * H), w("secondary", 10080, 64, 98 * H)] }),
+        report("codex", "ok", { plan: "ChatGPT Plus", windows: [w("primary", 300, 100, -0.2 * H), w("secondary", 10080, 64, 98 * H)] }),
         ...hidden(["gemini", "copilot", "opencode", "cursor", "jetbrains", "codebuff"], "not_detected"),
         ...hidden(KEYED, "missing_key"),
       ];
@@ -73,6 +74,7 @@ function scenario(name: string): ProviderReport[] {
           windows: [
             w("ultra:gemini-5h", 300, 35, 2.4 * H, { scope: "Gemini 4 Neon · Carbon · Hydrogen", account: "dev@example.com" }),
             w("ultra:gemini-weekly", 10080, 52, 89 * H, { scope: "Gemini 4 Neon · Carbon · Hydrogen", account: "dev@example.com" }),
+            w("ultra:argon-weekly", 10080, 100, 89 * H, { scope: "Gemini 4 Argon", account: "dev@example.com", unallocated: true }),
             w("ultra:3p-weekly", 10080, 21, 72 * H, { scope: "Claude Opus 5.5 · GPT-OSS 120B", account: "dev@example.com" }),
             w("pro:gemini-5h", 300, 25, 3 * H, { scope: "Gemini 4 Hydrogen", account: "dev@example.org" }),
             w("pro:gemini-weekly", 10080, 90, 31 * H, { scope: "Gemini 4 Hydrogen", account: "dev@example.org" }),
@@ -106,7 +108,7 @@ let settings: SettingsView = {
 function build(reports: ProviderReport[], refreshing = false): AppSnapshot {
   const visible = reports.filter((r) => r.status !== "disabled" && !(r.issue && ["not_detected", "missing_key"].includes(r.issue.kind)));
   let best: { p: ProviderId; w: QuotaWindow } | null = null;
-  for (const r of visible) for (const x of r.snapshot?.windows ?? []) if (!best || x.used_percent > best.w.used_percent) best = { p: r.id, w: x };
+  for (const r of visible) for (const x of r.snapshot?.windows ?? []) if (!isUnallocated(x, r.id) && (!best || x.used_percent > best.w.used_percent)) best = { p: r.id, w: x };
   const rem = best ? 100 - best.w.used_percent : null;
   const t = settings.thresholds;
   return {

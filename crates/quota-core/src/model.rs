@@ -243,6 +243,8 @@ pub struct QuotaWindow {
     pub unit: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unallocated: bool,
 }
 
 impl QuotaWindow {
@@ -258,6 +260,7 @@ impl QuotaWindow {
             limit: None,
             unit: None,
             account: None,
+            unallocated: false,
         }
     }
 
@@ -290,6 +293,11 @@ impl QuotaWindow {
 
     pub fn remaining_percent(&self) -> f64 {
         clamp_pct(100.0 - self.used_percent)
+    }
+
+    pub fn is_unallocated(&self, provider: ProviderId) -> bool {
+        // Older Antigravity snapshots represented unassigned buckets as 0% without a reset.
+        self.unallocated || (provider == ProviderId::Agy && is_unallocated(self))
     }
 
     pub fn level(&self, t: &Thresholds) -> Level {
@@ -351,91 +359,44 @@ impl Snapshot {
         }
     }
 
-    /// The window with the least headroom left (the bottleneck window).
+    /// The allocated window with the least headroom left (including exhausted limits).
     pub fn tightest(&self) -> Option<&QuotaWindow> {
-        let all: Vec<_> = self.windows.iter().collect();
-        let allocated: Vec<_> = all.iter().filter(|w| !is_unallocated(w)).copied().collect();
-        let pool = if allocated.is_empty() { &all } else { &allocated };
-
-        let positive: Vec<_> = pool.iter().filter(|w| w.remaining_percent() > 0.0).copied().collect();
-        if !positive.is_empty() {
-            return positive.into_iter().min_by(|a, b| a.remaining_percent().total_cmp(&b.remaining_percent()));
-        }
-
-        pool.iter().min_by(|a, b| a.remaining_percent().total_cmp(&b.remaining_percent())).copied()
+        self.tightest_where(|_| true)
     }
 
-    /// The bottleneck window for a specific scope or model (e.g. "Gemini 3.8 Flash", "Argon 4").
     pub fn tightest_for_scope(&self, keyword: &str) -> Option<&QuotaWindow> {
-        let matched: Vec<_> = self.windows
-            .iter()
-            .filter(|w| w.scope.as_deref().is_some_and(|s| s.contains(keyword)))
-            .collect();
-
-        let allocated: Vec<_> = matched.iter().filter(|w| !is_unallocated(w)).copied().collect();
-        let pool = if allocated.is_empty() { &matched } else { &allocated };
-
-        let positive: Vec<_> = pool.iter().filter(|w| w.remaining_percent() > 0.0).copied().collect();
-        if !positive.is_empty() {
-            return positive.into_iter().min_by(|a, b| a.remaining_percent().total_cmp(&b.remaining_percent()));
-        }
-
-        pool.iter().min_by(|a, b| a.remaining_percent().total_cmp(&b.remaining_percent())).copied()
+        self.tightest_where(|w| Self::matches_scope(w, keyword))
     }
 
-    /// The bottleneck window for a specific account.
     pub fn tightest_for_account(&self, account: &str) -> Option<&QuotaWindow> {
-        let legacy_suffix = format!(" ({})", account.split('@').next().unwrap_or(account));
-        let acc_windows: Vec<_> = self.windows
-            .iter()
-            .filter(|w| {
-                w.account.as_deref().map_or_else(
-                    || w.scope.as_deref().is_some_and(|s| s.ends_with(&legacy_suffix)),
-                    |a| a == account,
-                )
-            })
-            .collect();
-
-        let allocated: Vec<_> = acc_windows.iter().filter(|w| !is_unallocated(w)).copied().collect();
-        let pool = if allocated.is_empty() { &acc_windows } else { &allocated };
-
-        let positive: Vec<_> = pool.iter().filter(|w| w.remaining_percent() > 0.0).copied().collect();
-        if !positive.is_empty() {
-            return positive.into_iter().min_by(|a, b| a.remaining_percent().total_cmp(&b.remaining_percent()));
-        }
-
-        pool.iter().min_by(|a, b| a.remaining_percent().total_cmp(&b.remaining_percent())).copied()
+        self.tightest_for_account_and_scope(account, "")
     }
 
-    /// The bottleneck window for a specific account and scope keyword.
     pub fn tightest_for_account_and_scope(&self, account: &str, keyword: &str) -> Option<&QuotaWindow> {
         let legacy_suffix = format!(" ({})", account.split('@').next().unwrap_or(account));
-        let acc_windows: Vec<_> = self.windows
-            .iter()
-            .filter(|w| {
-                let matches_acc = w.account.as_deref().map_or_else(
-                    || w.scope.as_deref().is_some_and(|s| s.ends_with(&legacy_suffix)),
-                    |a| a == account,
-                );
-                let matches_kw = keyword.is_empty() || w.scope.as_deref().is_some_and(|s| s.contains(keyword));
-                matches_acc && matches_kw
-            })
-            .collect();
+        self.tightest_where(|w| {
+            let matches_account = w.account.as_deref().map_or_else(
+                || w.scope.as_deref().is_some_and(|s| s.ends_with(&legacy_suffix)),
+                |a| a == account,
+            );
+            matches_account && Self::matches_scope(w, keyword)
+        })
+    }
 
-        let allocated: Vec<_> = acc_windows.iter().filter(|w| !is_unallocated(w)).copied().collect();
-        let pool = if allocated.is_empty() { &acc_windows } else { &allocated };
+    fn matches_scope(w: &QuotaWindow, keyword: &str) -> bool {
+        keyword.is_empty() || w.scope.as_deref().is_some_and(|s| s.contains(keyword))
+    }
 
-        let positive: Vec<_> = pool.iter().filter(|w| w.remaining_percent() > 0.0).copied().collect();
-        if !positive.is_empty() {
-            return positive.into_iter().min_by(|a, b| a.remaining_percent().total_cmp(&b.remaining_percent()));
-        }
-
-        pool.iter().min_by(|a, b| a.remaining_percent().total_cmp(&b.remaining_percent())).copied()
+    fn tightest_where(&self, matches: impl Fn(&QuotaWindow) -> bool) -> Option<&QuotaWindow> {
+        self.windows.iter()
+            .filter(|w| !w.is_unallocated(self.provider) && matches(w))
+            .min_by(|a, b| a.remaining_percent().total_cmp(&b.remaining_percent()))
     }
 }
 
+/// Compatibility check for legacy Antigravity quota windows.
 pub fn is_unallocated(w: &QuotaWindow) -> bool {
-    w.remaining_percent() <= 0.0 && w.resets_at.is_none()
+    w.unallocated || (w.remaining_percent() == 0.0 && w.resets_at.is_none())
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord)]
@@ -514,7 +475,7 @@ impl ProviderReport {
 
     pub fn level(&self, t: &Thresholds) -> Option<Level> {
         let snap = self.snapshot.as_ref()?;
-        snap.windows.iter().map(|w| w.level(t)).max()
+        snap.tightest().map(|w| w.level(t))
     }
 
     /// Whether this provider should appear in the main panel.
@@ -546,9 +507,7 @@ impl Overview {
         let mut any_loading = false;
         let mut active_count = 0;
 
-        // Group into usable model/provider scopes and overall bottleneck windows
-        let mut usable_windows: Vec<(ProviderId, &QuotaWindow)> = Vec::new();
-        let mut all_bottlenecks: Vec<(ProviderId, &QuotaWindow)> = Vec::new();
+        let mut best: Option<(ProviderId, &QuotaWindow)> = None;
 
         for r in reports.iter().filter(|r| r.visible()) {
             active_count += 1;
@@ -558,64 +517,15 @@ impl Overview {
                 _ => {}
             }
 
-            if let Some(s) = r.snapshot.as_ref() {
-                // If a snapshot has multiple distinct scopes (e.g. Antigravity with Gemini Flash, Argon 4, Claude):
-                // evaluate the bottleneck for each model/scope independently.
-                let scopes: std::collections::HashSet<_> = s.windows.iter()
-                    .map(|w| (w.account.as_deref(), w.scope.as_deref()))
-                    .collect();
-                if scopes.len() > 1 {
-                    for (account, scope) in scopes {
-                        if let Some(w) = s.windows.iter()
-                            .filter(|w| w.account.as_deref() == account && w.scope.as_deref() == scope)
-                            .filter(|w| !is_unallocated(w))
-                            .min_by(|a, b| a.remaining_percent().total_cmp(&b.remaining_percent()))
-                        {
-                            all_bottlenecks.push((r.id, w));
-                            if w.remaining_percent() > 0.0 {
-                                usable_windows.push((r.id, w));
-                            }
-                        }
-                    }
-                } else if let Some(w) = s.tightest() {
-                    if !is_unallocated(w) {
-                        all_bottlenecks.push((r.id, w));
-                        if w.remaining_percent() > 0.0 {
-                            usable_windows.push((r.id, w));
-                        }
-                    }
+            if let Some(window) = r.snapshot.as_ref().and_then(Snapshot::tightest) {
+                if best.is_none_or(|(_, previous)| window.remaining_percent() < previous.remaining_percent()) {
+                    best = Some((r.id, window));
                 }
             }
         }
 
-        let has_usable = !usable_windows.is_empty();
-        let best = if has_usable {
-            // Pick the tightest among usable windows
-            usable_windows.into_iter().min_by(|(_, a), (_, b)| a.remaining_percent().total_cmp(&b.remaining_percent()))
-        } else {
-            // Pick the tightest overall (which are 0% or empty)
-            all_bottlenecks.into_iter().min_by(|(_, a), (_, b)| a.remaining_percent().total_cmp(&b.remaining_percent()))
-        };
-
-        let level = match best {
-            Some((_, w)) => {
-                if has_usable {
-                    let lvl = w.level(t);
-                    // As long as there is quota available somewhere, top bar should show Normal (or Warning), never Critical (red).
-                    if lvl == Level::Critical {
-                        Some(Level::Warning)
-                    } else {
-                        Some(lvl)
-                    }
-                } else {
-                    Some(Level::Critical)
-                }
-            }
-            None => None,
-        };
-
         Self {
-            level,
+            level: best.map(|(_, window)| window.level(t)),
             min_remaining: best.map(|(_, w)| w.remaining_percent()),
             tightest_provider: best.map(|(p, _)| p),
             tightest_window: best.map(|(_, w)| w.clone()),

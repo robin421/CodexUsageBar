@@ -3,6 +3,10 @@ import { translate } from "./i18n";
 
 export const remaining = (w: QuotaWindow) => Math.max(0, Math.min(100, 100 - w.used_percent));
 
+export function isUnallocated(w: QuotaWindow, provider: ProviderId): boolean {
+  return Boolean(w.unallocated) || (provider === "agy" && remaining(w) === 0 && !w.resets_at);
+}
+
 export function localeOf(lang: Lang): string {
   if (lang === "zh") return "zh-CN";
   if (lang === "ja") return "ja-JP";
@@ -162,8 +166,7 @@ export function countdown(
   w?: QuotaWindow | null,
 ): string {
   if (!resetsAt) {
-    if (rem != null && Math.round(rem) <= 0) return translate(lang, "noQuotaAssigned");
-    if (rem != null && Math.round(rem) >= 100) {
+    if (rem === 100) {
       if (w?.window_mins === 300 || w?.kind === "session") {
         return translate(lang, "fullQuotaStartsOnUse");
       }
@@ -175,7 +178,8 @@ export function countdown(
     return translate(lang, "resetsUnknown");
   }
   const ms = Date.parse(resetsAt) - now;
-  if (ms <= 0) return translate(lang, "resetDone");
+  if (!Number.isFinite(ms)) return translate(lang, "resetsUnknown");
+  if (ms <= 0) return translate(lang, "resetPending");
   if (ms < 60_000) return translate(lang, "resetSoon");
   return translate(lang, "resetsIn", { span: span(ms, lang) });
 }
@@ -273,7 +277,7 @@ export function formatRelativeCountdown(resetsAt: string | null, now: number, la
   if (Number.isNaN(t)) return null;
   const ms = t - now;
 
-  if (ms <= 0) return translate(lang, "resetDone");
+  if (ms <= 0) return translate(lang, "resetPending");
   if (ms < 60_000) return translate(lang, "underOneMin");
 
   const mins = Math.floor(ms / 60_000);
@@ -334,29 +338,8 @@ export function calcPace(w: QuotaWindow, now: number): number | null {
  * Falls back gracefully when resets_at or window duration is missing.
  */
 export function formatSubLine(w: QuotaWindow, now: number, lang: Lang): string {
-  if (!w.resets_at) {
-    const rem = remaining(w);
-    if (Math.round(rem) <= 0) return translate(lang, "noQuotaAssigned");
-    if (Math.round(rem) >= 100) {
-      if (w.window_mins === 300 || w.kind === "session") {
-        return translate(lang, "fullQuotaStartsOnUse");
-      }
-      return translate(lang, "fullQuota");
-    }
-    if (w.kind === "monthly") {
-      return translate(lang, "activeSubscription");
-    }
-    return translate(lang, "resetsUnknown");
-  }
-
-  const resetMs = Date.parse(w.resets_at);
-  if (Number.isNaN(resetMs)) {
-    return translate(lang, "resetsUnknown");
-  }
-
-  const ms = resetMs - now;
-  if (ms <= 0) {
-    return translate(lang, "resetDone");
+  if (!w.resets_at || Date.parse(w.resets_at) <= now) {
+    return countdown(w.resets_at, now, lang, remaining(w), w);
   }
 
   const parts: string[] = [];

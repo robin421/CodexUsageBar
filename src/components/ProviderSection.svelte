@@ -2,7 +2,7 @@
   import Icon from "./Icon.svelte";
   import Meter from "./Meter.svelte";
   import Monogram from "./Monogram.svelte";
-  import { amounts, formatSubLine, isResetSoon, levelOf, money, remaining, representativeScope, windowName } from "../lib/format";
+  import { amounts, formatSubLine, isResetSoon, isUnallocated, levelOf, money, remaining, representativeScope, windowName } from "../lib/format";
   import { t } from "../lib/i18n";
   import { api } from "../lib/api";
   import { getDealUrl } from "../lib/affiliate";
@@ -124,7 +124,11 @@
   {#if report.status === "stale" && report.issue}
     <p class="stale" role="status">
       <Icon name="alert" size={13} />
-      <span>{$t("stale", { error: report.issue.kind === "error" ? report.issue.message : "" })}</span>
+      {#if report.issue.kind === "error"}
+        <span title={report.issue.message}>{$t("stale", { error: report.issue.message })}</span>
+      {:else}
+        <span>{$t("staleShort")}</span>
+      {/if}
     </p>
   {/if}
 
@@ -138,31 +142,38 @@
           <h4 title={scope}>{isAgy ? scope : representativeScope(scope)}</h4>
         {/if}
         {#each windows as w (w.id)}
-          {@const level = levelOf(w, thresholds)}
+          {@const unallocated = isUnallocated(w, report.id)}
+          {@const level = unallocated ? "normal" : levelOf(w, thresholds)}
           {@const amt = amounts(w, lang)}
           {@const resetDetails = formatSubLine(w, now, lang)}
           <div class="window" data-level={level}>
             <div class="row">
               <span class="window-kind">{windowName(w, lang)}</span>
-              <span class="pct">{$t("remainingPct", { pct: Math.round(remaining(w)) })}</span>
-            </div>
-            <Meter remaining={remaining(w)} {level} label={scope ? `${scope} · ${windowName(w, lang)}` : windowName(w, lang)} />
-            <div class="row sub">
-              <span class="when" title={resetDetails} class:soon={isResetSoon(w.resets_at, now)}>{resetDetails}</span>
-              {#if w.used_percent >= 80}
-                <button
-                  type="button"
-                  class="deal-alert-link"
-                  onclick={() => api.openUrl(getDealUrl(report.id, 'quota_alert', lang, { usedPercent: w.used_percent, scope: scope || undefined }))}
-                  title={$t("dealAlert")}
-                >
-                  {$t("dealAlert")}
-                </button>
-              {/if}
-              {#if amt}
-                <span class="right">{amt}</span>
+              {#if unallocated}
+                <span class="when unavailable">{$t("noQuotaAssigned")}</span>
+              {:else}
+                <span class="pct">{$t("remainingPct", { pct: Math.round(remaining(w)) })}</span>
               {/if}
             </div>
+            {#if !unallocated}
+              <Meter remaining={remaining(w)} {level} label={scope ? `${scope} · ${windowName(w, lang)}` : windowName(w, lang)} />
+              <div class="row sub">
+                <span class="when" title={resetDetails} class:soon={isResetSoon(w.resets_at, now)}>{resetDetails}</span>
+                {#if report.status === "ok" && w.used_percent >= 80 && (!w.resets_at || Date.parse(w.resets_at) > now)}
+                  <button
+                    type="button"
+                    class="deal-alert-link"
+                    onclick={() => api.openUrl(getDealUrl(report.id, 'quota_alert', lang, { usedPercent: w.used_percent, scope: scope || undefined }))}
+                    title={$t("dealAlert")}
+                  >
+                    {$t("dealAlert")}
+                  </button>
+                {/if}
+                {#if amt}
+                  <span class="right">{amt}</span>
+                {/if}
+              </div>
+            {/if}
           </div>
         {/each}
       </div>
@@ -346,6 +357,10 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .unavailable {
+    flex: none;
+    font-size: var(--fs-xs);
   }
   .when.soon {
     color: var(--warn);

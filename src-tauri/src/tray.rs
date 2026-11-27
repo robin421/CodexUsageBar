@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use quota_core::format::{countdown_window, short_label, Lang};
 use quota_core::icon::{self, IconState, IconStyle};
 use quota_core::{Level, Status};
@@ -76,22 +76,39 @@ fn remaining_label(lang: Lang, percent: f64) -> String {
     }
 }
 
+fn provider_summary(report: &quota_core::ProviderReport, now: DateTime<Utc>, lang: Lang) -> String {
+    let detail = if let Some(snapshot) = &report.snapshot {
+        if let Some(w) = snapshot.tightest() {
+            format!("{} {}  {}", short_label(w), remaining_label(lang, w.remaining_percent()), countdown_window(w, now, lang))
+        } else if let Some(balance) = snapshot.balances.iter().find(|b| b.id != "reset_credits") {
+            if balance.unlimited {
+                tr(lang, "余额不限", "Unlimited balance", "残高無制限", "잔액 무제한").into()
+            } else {
+                format!("{:.2} {}", balance.amount, balance.currency)
+            }
+        } else {
+            tr(lang, "暂无可用额度", "No quota available", "利用可能枠なし", "사용 가능한 한도 없음").into()
+        }
+    } else if report.status == Status::Loading {
+        tr(lang, "正在检测…", "Checking…", "確認中…", "확인 중…").into()
+    } else {
+        tr(lang, "需要处理", "Needs attention", "要対応", "확인 필요").into()
+    };
+    let stale = if report.status == Status::Stale {
+        tr(lang, "（旧数据）", " (stale)", "（旧データ）", " (이전 데이터)")
+    } else {
+        ""
+    };
+    format!("{}  {detail}{stale}", report.name)
+}
+
 fn build_menu(app: &AppHandle, snap: Option<&AppSnapshot>, lang: Lang) -> tauri::Result<Menu<tauri::Wry>> {
     let menu = Menu::new(app)?;
     if let Some(snap) = snap {
         let now = Utc::now();
         let mut any = false;
         for r in snap.reports.iter().filter(|r| r.visible()) {
-            let line = match r.snapshot.as_ref().and_then(|s| s.tightest()) {
-                Some(w) => format!(
-                    "{}  {} {}  {}",
-                    r.name,
-                    short_label(w),
-                    remaining_label(lang, w.remaining_percent()),
-                    countdown_window(w, now, lang)
-                ),
-                None => format!("{}  {}", r.name, tr(lang, "需要处理", "needs attention", "要対応", "확인 필요")),
-            };
+            let line = provider_summary(r, now, lang);
             menu.append(&MenuItem::with_id(app, format!("p:{}", r.id.slug()), line, false, None::<&str>)?)?;
             any = true;
         }
@@ -105,17 +122,6 @@ fn build_menu(app: &AppHandle, snap: Option<&AppSnapshot>, lang: Lang) -> tauri:
     menu.append(&PredefinedMenuItem::separator(app)?)?;
     menu.append(&MenuItem::with_id(app, "quit", tr(lang, "退出", "Quit", "終了", "종료"), true, None::<&str>)?)?;
     Ok(menu)
-}
-
-fn safe_level(w: &quota_core::QuotaWindow, t: &quota_core::Thresholds) -> Level {
-    let rem = w.remaining_percent();
-    if rem <= 0.0 {
-        Level::Critical
-    } else if rem < t.warning {
-        Level::Warning
-    } else {
-        Level::Normal
-    }
 }
 
 fn target_for_filter<'a>(
@@ -136,7 +142,7 @@ fn target_for_filter<'a>(
     if let Some(r) = snap.reports.iter().find(|r| r.id.slug() == filter) {
         if let Some(s) = r.snapshot.as_ref() {
             if let Some(w) = s.tightest() {
-                return (Some(r.name.as_str()), Some(w), Some(safe_level(w, t)), Some(w.remaining_percent()));
+                return (Some(r.name.as_str()), Some(w), Some(w.level(t)), Some(w.remaining_percent()));
             }
         }
         return (Some(r.name.as_str()), None, None, None);
@@ -165,7 +171,7 @@ fn target_for_filter<'a>(
                 return (
                     Some(short),
                     w,
-                    w.map(|win| safe_level(win, t)),
+                    w.map(|win| win.level(t)),
                     w.map(|win| win.remaining_percent()),
                 );
             }
@@ -189,7 +195,7 @@ fn target_for_filter<'a>(
             };
 
             if let Some(win) = w {
-                return (Some(display_name), Some(win), Some(safe_level(win, t)), Some(win.remaining_percent()));
+                return (Some(display_name), Some(win), Some(win.level(t)), Some(win.remaining_percent()));
             }
         }
     }
@@ -211,16 +217,7 @@ pub fn update(app: &AppHandle, snap: &AppSnapshot) {
 
     let all_failed = o.active_count > 0 && o.level.is_none() && !o.any_loading && o.has_issue;
     let state = match (target_level, target_rem) {
-        (Some(level), Some(remaining)) => {
-            let icon_level = if remaining <= 0.0 {
-                Level::Critical
-            } else if level == Level::Critical {
-                Level::Warning
-            } else {
-                level
-            };
-            IconState::Gauge { remaining, level: icon_level, issue: o.has_issue }
-        }
+        (Some(level), Some(remaining)) => IconState::Gauge { remaining, level, issue: o.has_issue },
         _ if all_failed => IconState::Error,
         _ => IconState::Idle,
     };
@@ -238,10 +235,12 @@ pub fn update(app: &AppHandle, snap: &AppSnapshot) {
         DisplayMode::Compact => match (target_label, target_rem) {
             (Some(name), Some(r)) => format!("{name} {r:.0}%"),
             (None, Some(r)) => format!("{r:.0}%"),
+            (Some(name), None) => name.to_string(),
             _ => String::new(),
         },
         DisplayMode::Full => match (target_label, target_win, target_rem) {
             (Some(name), Some(w), Some(r)) => format!("{name} {r:.0}% ({})", countdown_window(w, now, lang)),
+            (Some(name), _, _) => name.to_string(),
             _ => visible
                 .iter()
                 .filter_map(|r| {
@@ -255,18 +254,7 @@ pub fn update(app: &AppHandle, snap: &AppSnapshot) {
     let _ = tray.set_title(if title.is_empty() { None } else { Some(title) });
 
     let mut tip = vec!["CodexUsageBar".to_string()];
-    for r in &visible {
-        match r.snapshot.as_ref().and_then(|s| s.tightest()) {
-            Some(w) if r.status != Status::Issue => tip.push(format!(
-                "{}: {} {:.0}% ({})",
-                r.name,
-                short_label(w),
-                w.remaining_percent(),
-                countdown_window(w, now, lang)
-            )),
-            _ => tip.push(format!("{}: {}", r.name, tr(lang, "需要处理", "needs attention", "要対応", "확인 필요"))),
-        }
-    }
+    tip.extend(visible.iter().map(|report| provider_summary(report, now, lang)));
     let _ = tray.set_tooltip(Some(tip.join("\n")));
     if let Ok(menu) = build_menu(app, Some(snap), lang) {
         let _ = tray.set_menu(Some(menu));

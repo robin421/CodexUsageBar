@@ -20,6 +20,7 @@ export interface QuotaWindow {
   limit: number | null;
   unit: string | null;
   account?: string | null;
+  unallocated?: boolean;
 }
 
 export interface Balance {

@@ -47,7 +47,7 @@ impl AlertTracker {
         let mut out = Vec::new();
         for r in reports.iter().filter(|r| r.status == Status::Ok) {
             let Some(snap) = &r.snapshot else { continue };
-            for w in &snap.windows {
+            for w in snap.windows.iter().filter(|w| !w.is_unallocated(r.id)) {
                 let key = format!("{}:{}", r.id.slug(), w.id);
                 let cycle = w.resets_at.map(|d| d.timestamp() / 60);
                 let level = w.level(t);
@@ -99,6 +99,19 @@ mod tests {
         let mut r = ProviderReport::new(ProviderId::Codex, Status::Ok);
         r.snapshot = Some(s);
         vec![r]
+    }
+
+    #[test]
+    fn ignores_unallocated_buckets_even_with_a_reported_reset_time() {
+        let mut reports = report(100.0, 1_000_000);
+        reports[0].snapshot.as_mut().unwrap().windows[0].unallocated = true;
+        let mut tracker = AlertTracker::default();
+
+        assert!(tracker.evaluate(&reports, &Thresholds::default()).is_empty());
+        reports[0].snapshot.as_mut().unwrap().windows[0].unallocated = false;
+        let alerts = tracker.evaluate(&reports, &Thresholds::default());
+        assert_eq!(alerts.len(), 1);
+        assert_eq!(alerts[0].kind, AlertKind::Critical);
     }
 
     #[test]

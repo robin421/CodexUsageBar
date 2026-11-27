@@ -1198,8 +1198,9 @@ pub fn parse_quota_summary(body: &Value) -> Result<Snapshot> {
                 let bucket_id = b.get("bucketId").and_then(|s| s.as_str()).unwrap_or("quota");
                 let is_argon = bucket_id.contains("argon") || group_name.contains("Argon");
 
-                // Never skip Argon even if disabled
-                if b.get("disabled").and_then(|d| d.as_bool()).unwrap_or(false) && !is_argon {
+                let disabled = b.get("disabled").and_then(Value::as_bool).unwrap_or(false);
+                // Keep Argon visible when Google explicitly reports it as unavailable.
+                if disabled && !is_argon {
                     continue;
                 }
 
@@ -1217,12 +1218,12 @@ pub fn parse_quota_summary(body: &Value) -> Result<Snapshot> {
                     _ => (None, WindowKind::Other),
                 };
 
-                snap.windows.push(
-                    QuotaWindow::new(bucket_id, window_mins, used_percent)
-                        .kind(kind)
-                        .scope(scope.as_str())
-                        .resets_at(reset_time),
-                );
+                let mut window = QuotaWindow::new(bucket_id, window_mins, used_percent)
+                    .kind(kind)
+                    .scope(scope.as_str())
+                    .resets_at(reset_time);
+                window.unallocated = disabled;
+                snap.windows.push(window);
             }
         }
     }
@@ -1467,7 +1468,8 @@ mod tests {
         assert_eq!(s.windows.len(), 1);
         assert_eq!(s.windows[0].scope.as_deref(), Some("Gemini 4 Argon"));
         assert_eq!(s.windows[0].id, "gemini-argon-wtu-weekly");
-        assert_eq!(s.windows[0].remaining_percent(), 0.0);
+        assert!(s.windows[0].is_unallocated(ProviderId::Agy));
+        assert!(s.tightest().is_none());
         assert_eq!(s.plan, None);
     }
 

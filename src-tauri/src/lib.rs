@@ -110,7 +110,7 @@ fn update_settings(app: AppHandle, patch: SettingsPatch) -> AppSnapshot {
     state::emit(&app);
     if refetch {
         let app = app.clone();
-        tauri::async_runtime::spawn(async move { state::refresh(app).await });
+        tauri::async_runtime::spawn(async move { state::refresh_after_settings(app).await });
     }
     state.snapshot()
 }
@@ -131,7 +131,7 @@ async fn set_api_key(app: AppHandle, provider: ProviderId, key: Option<String>) 
         s.save();
     }
     app.state::<AppState>().reset_ctx().await;
-    state::refresh(app.clone()).await;
+    state::refresh_after_settings(app.clone()).await;
     app.state::<AppState>().snapshot()
 }
 

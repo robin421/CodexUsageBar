@@ -10,7 +10,7 @@ const zh = {
   noQuotaAssigned: "当前账号无配额",
   activeSubscription: "随订阅周期生效",
   resetSoon: "即将重置",
-  resetDone: "已重置",
+  resetPending: "已到重置时间，等待刷新",
   usedPct: "已用 {pct}%",
   resetsAtPrefix: "{time} 重置",
   paceAhead: "比匀速快 {n}%",
@@ -27,7 +27,7 @@ const en = {
   noQuotaAssigned: "No quota assigned",
   activeSubscription: "Active subscription",
   resetSoon: "resets in under a minute",
-  resetDone: "has reset",
+  resetPending: "Reset due, awaiting refresh",
   usedPct: "{pct}% used",
   resetsAtPrefix: "Resets {time}",
   paceAhead: "{n}% ahead of pace",
@@ -124,7 +124,7 @@ function formatRelativeCountdown(resetsAt, now, lang) {
   const ms = t - now;
   const isZh = lang === "zh";
 
-  if (ms <= 0) return translate(lang, "resetDone");
+  if (ms <= 0) return translate(lang, "resetPending");
   if (ms < 60_000) return translate(lang, "underOneMin");
 
   const mins = Math.floor(ms / 60_000);
@@ -168,8 +168,7 @@ function calcPace(w, now) {
 function formatSubLine(w, now, lang) {
   if (!w.resets_at) {
     const rem = remaining(w);
-    if (Math.round(rem) <= 0) return translate(lang, "noQuotaAssigned");
-    if (Math.round(rem) >= 100) {
+    if (rem === 100) {
       if (w.window_mins === 300 || w.kind === "session") {
         return translate(lang, "fullQuotaStartsOnUse");
       }
@@ -188,7 +187,7 @@ function formatSubLine(w, now, lang) {
 
   const ms = resetMs - now;
   if (ms <= 0) {
-    return translate(lang, "resetDone");
+    return translate(lang, "resetPending");
   }
 
   const parts = [];
@@ -264,7 +263,7 @@ test("formatRelativeCountdown: concise output matching user screenshot", () => {
 
   // Past
   const past = new Date(now - 1000).toISOString();
-  assert.equal(formatRelativeCountdown(past, now, "zh"), "已重置");
+  assert.equal(formatRelativeCountdown(past, now, "zh"), "已到重置时间，等待刷新");
 });
 
 test("calcPace: user screenshot case (used 2%, 41% time elapsed -> pace -39%)", () => {
@@ -453,7 +452,7 @@ test("calcPace: boundary fallback window duration for daily, weekly, monthly", (
   );
 });
 
-test("formatSubLine: boundary expired window returns resetDone", () => {
+test("formatSubLine: boundary expired window returns resetPending", () => {
   const now = 10_000_000;
   const expiredWindow = {
     id: "w-exp",
@@ -463,8 +462,8 @@ test("formatSubLine: boundary expired window returns resetDone", () => {
     resets_at: new Date(now - 5000).toISOString(),
   };
 
-  assert.equal(formatSubLine(expiredWindow, now, "zh"), "已重置");
-  assert.equal(formatSubLine(expiredWindow, now, "en"), "has reset");
+  assert.equal(formatSubLine(expiredWindow, now, "zh"), "已到重置时间，等待刷新");
+  assert.equal(formatSubLine(expiredWindow, now, "en"), "Reset due, awaiting refresh");
 });
 
 test("formatSubLine: boundary missing window_mins omits pace cleanly without trailing separator", () => {

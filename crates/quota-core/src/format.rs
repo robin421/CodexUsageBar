@@ -91,13 +91,13 @@ pub fn window_name(w: &QuotaWindow, lang: Lang) -> String {
 }
 
 pub fn countdown_window(w: &QuotaWindow, now: DateTime<Utc>, lang: Lang) -> String {
+    if w.unallocated {
+        return phrase(lang, "当前账号无配额", "No quota assigned", "このアカウントに枠がありません", "이 계정에 할당된 한도가 없습니다");
+    }
     if let Some(at) = w.resets_at {
         return countdown(Some(at), now, lang);
     }
     let rem = w.remaining_percent();
-    if rem <= 0.0 {
-        return phrase(lang, "当前账号无配额", "no quota assigned", "このアカウントに枠がありません", "이 계정에 할당된 한도가 없습니다");
-    }
     if rem >= 100.0 {
         if w.window_mins == Some(300) || w.kind == WindowKind::Session {
             return phrase(
@@ -120,10 +120,10 @@ pub fn countdown(resets_at: Option<DateTime<Utc>>, now: DateTime<Utc>, lang: Lan
     let Some(at) = resets_at else {
         return phrase(lang, "随周期生效", "active", "周期に従う", "주기에 따름");
     };
-    let secs = (at - now).num_seconds();
-    if secs <= 0 {
-        return phrase(lang, "已重置", "reset", "リセット済み", "초기화됨");
+    if at <= now {
+        return phrase(lang, "已到重置时间，等待刷新", "Reset due, awaiting refresh", "リセット時刻を経過、更新待ち", "초기화 시각 경과, 새로고침 대기");
     }
+    let secs = (at - now).num_seconds();
     let (d, h, m) = (secs / 86400, secs % 86400 / 3600, secs % 3600 / 60);
     match lang {
         Lang::Zh => match (d, h, m) {
@@ -172,7 +172,8 @@ mod tests {
         assert_eq!(countdown(at(2 * 86400 + 5 * 3600), now, Lang::Zh), "还有 2 天 5 小时");
         assert_eq!(countdown(at(2 * 86400 + 30), now, Lang::Zh), "还有 2 天");
         assert_eq!(countdown(at(30), now, Lang::Zh), "即将重置");
-        assert_eq!(countdown(at(-5), now, Lang::Zh), "已重置");
+        assert_eq!(countdown(at(-5), now, Lang::Zh), "已到重置时间，等待刷新");
+        assert_eq!(countdown(Some(now + Duration::milliseconds(500)), now, Lang::Zh), "即将重置");
         assert_eq!(countdown(None, now, Lang::Zh), "随周期生效");
         assert_eq!(countdown(at(90 * 60), now, Lang::En), "resets in 1h 30m");
         assert_eq!(countdown(at(90 * 60), now, Lang::Ja), "あと1時間30分");
@@ -185,7 +186,10 @@ mod tests {
         let w_session_full = QuotaWindow::new("test", Some(300), 0.0);
         assert_eq!(countdown_window(&w_session_full, now, Lang::Zh), "额度充足（使用后开始计时）");
 
-        let w_no_quota = QuotaWindow::new("test", Some(10080), 100.0);
+        let mut w_no_quota = QuotaWindow::new("test", Some(10080), 100.0);
+        assert_eq!(countdown_window(&w_no_quota, now, Lang::Zh), "官方未提供倒计时");
+        w_no_quota.unallocated = true;
+        w_no_quota.resets_at = at(3600);
         assert_eq!(countdown_window(&w_no_quota, now, Lang::Zh), "当前账号无配额");
 
         let w_monthly = QuotaWindow::new("test", None, 10.0).kind(WindowKind::Monthly);
