@@ -41,14 +41,21 @@
   }
   .track {
     position: relative;
-    height: var(--meter-h, 4px);
-    border-radius: 99px;
+    height: 6px;
+    border-radius: var(--r-sm);
     background: var(--inset);
+    overflow: hidden;
+  }
+  .track::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: repeating-linear-gradient(to right, transparent 0 calc(10% - 1px), var(--surface) calc(10% - 1px) 10%);
+    pointer-events: none;
   }
   .fill {
     height: 100%;
     min-width: 0;
-    border-radius: inherit;
     background: var(--ok-fill);
     transition: width 400ms var(--ease);
   }

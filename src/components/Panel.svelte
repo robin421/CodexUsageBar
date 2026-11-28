@@ -108,13 +108,18 @@
 
 <div class="panel">
   <header class="top">
-    <span class="brand"><BrandMark /> {$t("appTitle")}</span>
-    <span class="updated" aria-live="polite">
-      {#if snap.refreshing}{$t("refreshing")}{:else if snap.last_refresh}{$t("updatedAt", { time: hhmm(snap.last_refresh, lang) })}{/if}
+    <span class="brand">
+      <span class="brand-tile"><BrandMark size={17} /></span>
+      {$t("appTitle")}
     </span>
-    <button class="btn quiet icon" class:spinning={snap.refreshing} onclick={refresh} disabled={snap.refreshing} title={$t("refreshNow")} aria-label={$t("refreshNow")}>
-      <Icon name="refresh" />
-    </button>
+    <div class="refresh-controls">
+      <span class="updated" aria-live="polite">
+        {#if snap.refreshing}{$t("refreshing")}{:else if snap.last_refresh}{$t("updatedAt", { time: hhmm(snap.last_refresh, lang) })}{/if}
+      </span>
+      <button class="btn quiet icon refresh-button" class:spinning={snap.refreshing} onclick={refresh} disabled={snap.refreshing} title={$t("refreshNow")} aria-label={$t("refreshNow")}>
+        <Icon name="refresh" size={14} />
+      </button>
+    </div>
   </header>
 
   <main>
@@ -170,28 +175,49 @@
     display: flex;
     flex-direction: column;
     height: 100vh;
-    background: var(--paper);
+    --panel-canvas: color-mix(in srgb, var(--paper) 96%, var(--accent) 4%);
+    background: var(--panel-canvas);
   }
   .top {
     flex: none;
     display: flex;
     align-items: center;
     gap: var(--s-2);
+    justify-content: space-between;
     height: 52px;
-    padding: 0 var(--s-2) 0 var(--s-4);
+    padding: 0 var(--s-3);
   }
   .brand {
     display: flex;
     align-items: center;
     gap: var(--s-2);
-    font-size: var(--fs-md);
+    font-size: var(--fs-lg);
     font-weight: 600;
   }
+  .brand-tile {
+    display: grid;
+    place-items: center;
+    width: 29px;
+    height: 29px;
+    border: 1px solid color-mix(in srgb, var(--accent) 20%, var(--line));
+    border-radius: 9px;
+    background: var(--accent-wash);
+    color: var(--accent);
+  }
+  .refresh-controls {
+    display: flex;
+    align-items: center;
+    gap: var(--s-1);
+  }
   .updated {
-    flex: 1;
     text-align: right;
     font-size: var(--fs-xs);
-    color: var(--ink-3);
+    color: var(--ink-2);
+  }
+  .refresh-button {
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: var(--surface);
   }
   .spinning :global(svg) {
     animation: spin 0.9s linear infinite;
@@ -205,10 +231,9 @@
     overscroll-behavior: contain;
   }
   .list {
-    background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: var(--r-lg);
-    margin: 0 var(--s-2) var(--s-2);
+    display: grid;
+    gap: var(--s-2);
+    padding: 0 var(--s-3) var(--s-2);
   }
   footer {
     flex: none;
@@ -216,9 +241,9 @@
     justify-content: space-between;
     height: 48px;
     align-items: center;
-    padding: 0 var(--s-2);
+    padding: 0 var(--s-3);
     border-top: 1px solid var(--line);
-    background: var(--paper);
+    background: color-mix(in srgb, var(--surface) 58%, var(--panel-canvas));
   }
   .deal-btn {
     font-size: var(--fs-xs);
@@ -257,10 +282,13 @@
     from { opacity: 0.35; }
     to { opacity: 1; }
   }
-  main::-webkit-scrollbar { width: 8px; }
+  @media (prefers-reduced-motion: reduce) {
+    .spinning :global(svg), .pulse { animation: none; }
+  }
+  main::-webkit-scrollbar { width: 7px; }
   main::-webkit-scrollbar-thumb {
     border-radius: 8px;
     background: var(--line-strong);
-    border: 2px solid var(--paper);
+    border: 2px solid var(--panel-canvas);
   }
 </style>

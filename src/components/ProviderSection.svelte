@@ -97,11 +97,19 @@
 <section class="provider" aria-labelledby="p-{report.id}">
   <header>
     <div class="service-row">
-      <Monogram id={report.id} />
-      <h3 id="p-{report.id}">{report.name}</h3>
-      {#if report.beta}<span class="beta">{$t("beta")}</span>{/if}
+      <Monogram id={report.id} size={32} />
+      <div class="identity">
+        <div class="service-name">
+          <h3 id="p-{report.id}" title={report.name}>{report.name}</h3>
+          {#if report.beta}<span class="beta">{$t("beta")}</span>{/if}
+        </div>
+        {#if currentAccount && !(isAgy && accounts.length > 1)}
+          <span class="account" title={currentAccount}>{currentAccount}</span>
+        {/if}
+      </div>
       {#if plan || (isAgy && snap && currentAccount)}
-        <span class="plan-badge" class:confirmed={Boolean(plan)}>{plan || $t("planUnknown")}</span>
+        {@const planLabel = plan || $t("planUnknown")}
+        <span class="plan-badge" class:premium={isAgy && plan === "Google AI Ultra"} title={planLabel}>{planLabel}</span>
       {/if}
     </div>
 
@@ -113,10 +121,6 @@
             <option value={acc}>{acc}{acc === activeAgyAccount ? ` ${$t("cliActiveSuffix")}` : ""}</option>
           {/each}
         </select>
-      </div>
-    {:else if currentAccount}
-      <div class="account-row">
-        <span class="account" title={currentAccount}>{currentAccount}</span>
       </div>
     {/if}
   </header>
@@ -163,7 +167,10 @@
             {#if !unallocated}
               <Meter used={w.used_percent} {level} label={scope ? `${scope} · ${windowName(w, lang)}` : windowName(w, lang)} valueText={usedLabel} />
               <div class="row sub">
-                <span class="when" title={resetDetails} class:soon={isResetSoon(w.resets_at, now)}>{resetDetails}</span>
+                <span class="reset-meta" class:soon={isResetSoon(w.resets_at, now)}>
+                  {#if w.resets_at}<Icon name="clock" size={12} />{/if}
+                  <span class="when" title={resetDetails}>{resetDetails}</span>
+                </span>
                 {#if report.status === "ok" && w.used_percent >= 80 && (!w.resets_at || Date.parse(w.resets_at) > now)}
                   <button
                     type="button"
@@ -220,10 +227,12 @@
 
 <style>
   .provider {
-    padding: var(--s-3) var(--s-4) var(--s-4);
-  }
-  :global(.provider + .provider) {
-    border-top: 1px solid var(--line);
+    min-width: 0;
+    padding: var(--s-3);
+    border: 1px solid var(--line);
+    border-radius: var(--r-lg);
+    background: var(--surface);
+    box-shadow: 0 1px 2px rgb(16 18 20 / 5%);
   }
   header {
     margin-bottom: var(--s-3);
@@ -232,6 +241,18 @@
     display: flex;
     align-items: center;
     gap: var(--s-2);
+    min-width: 0;
+  }
+  .identity {
+    display: grid;
+    gap: 3px;
+    min-width: 0;
+    flex: 1;
+  }
+  .service-name {
+    display: flex;
+    align-items: center;
+    gap: var(--s-1);
     min-width: 0;
   }
   .account-row {
@@ -247,9 +268,9 @@
     min-width: 0;
     text-overflow: ellipsis;
     padding: 5px var(--s-2);
-    border: 1px solid var(--line-strong);
+    border: 1px solid var(--line);
     border-radius: var(--r-md);
-    background: var(--paper);
+    background: var(--inset);
     color: var(--ink);
     font: inherit;
   }
@@ -262,6 +283,9 @@
     font-size: var(--fs-lg);
     font-weight: 600;
     line-height: var(--lh-tight);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .beta {
     padding: 0 4px;
@@ -273,19 +297,21 @@
     color: var(--ink-3);
   }
   .plan-badge {
-    margin-left: auto;
+    max-width: 46%;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    padding: 2px var(--s-2);
-    border-radius: var(--r-sm);
-    background: var(--inset);
+    padding: 3px var(--s-2);
+    border: 1px solid var(--line);
+    border-radius: 99px;
+    background: var(--paper);
     font-size: var(--fs-xs);
     font-weight: 600;
     color: var(--ink-2);
   }
-  .plan-badge.confirmed {
+  .plan-badge.premium {
+    border-color: color-mix(in srgb, var(--accent) 24%, var(--line));
     background: var(--accent-wash);
     color: var(--accent);
   }
@@ -293,7 +319,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: var(--fs-sm);
+    font-size: var(--fs-xs);
     color: var(--ink-2);
     line-height: var(--lh-tight);
   }
@@ -325,7 +351,7 @@
     color: var(--ink);
   }
   .window + .window {
-    margin-top: var(--s-2);
+    margin-top: 10px;
   }
   .quota-group + .balance {
     margin-top: var(--s-3);
@@ -341,8 +367,9 @@
   }
   .window-kind {
     flex: 1;
-    color: var(--ink-2);
+    color: var(--ink);
     font-size: var(--fs-sm);
+    font-weight: 500;
   }
   .percentages {
     display: flex;
@@ -353,12 +380,35 @@
     font-size: var(--fs-sm);
   }
   .used-pct { color: var(--ink-2); }
+  .used-pct::after {
+    content: "";
+    display: inline-block;
+    width: 1px;
+    height: 9px;
+    margin-inline-start: var(--s-2);
+    background: var(--line-strong);
+  }
   .pct { font-weight: 600; }
   [data-level="warning"] .pct { color: var(--warn); }
   [data-level="critical"] .pct { color: var(--crit); }
   .sub {
-    margin: 5px 0 0;
+    flex-wrap: wrap;
+    gap: 3px var(--s-2);
+    margin: var(--s-1) 0 0;
     font-size: var(--fs-xs);
+  }
+  .reset-meta {
+    flex: 1 1 auto;
+    max-width: 100%;
+    display: flex;
+    align-items: baseline;
+    gap: 5px;
+    min-width: 0;
+    color: var(--ink-2);
+  }
+  .reset-meta :global(svg) {
+    flex: none;
+    align-self: center;
   }
   .when {
     flex: 1;
@@ -371,7 +421,7 @@
     flex: none;
     font-size: var(--fs-xs);
   }
-  .when.soon {
+  .reset-meta.soon, .reset-meta.soon .when {
     color: var(--warn);
     font-weight: 500;
   }
@@ -398,7 +448,9 @@
     color: var(--crit);
   }
   .right {
-    color: var(--ink-3);
+    color: var(--ink-2);
+    margin-left: auto;
+    white-space: nowrap;
   }
   .balance {
     display: flex;
