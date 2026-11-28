@@ -172,11 +172,36 @@
 
 <style>
   .panel {
+    position: relative;
     display: flex;
     flex-direction: column;
     height: 100vh;
     --panel-canvas: color-mix(in srgb, var(--paper) 96%, var(--accent) 4%);
     background: var(--panel-canvas);
+  }
+  :global(html.mac-panel body) { background: transparent; }
+  :global(html.mac-panel) .panel {
+    --panel-glass-tint: 60%;
+    overflow: hidden;
+    border-radius: 20px;
+    background: color-mix(in srgb, var(--panel-canvas) var(--panel-glass-tint), transparent);
+  }
+  :global(html.mac-panel[data-theme="dark"]) .panel {
+    --panel-glass-tint: 76%;
+  }
+  :global(html.mac-panel) .panel::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--line-strong) 68%, transparent);
+    pointer-events: none;
+  }
+  :global(html.mac-panel) footer {
+    background: color-mix(in srgb, var(--surface) 44%, transparent);
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    :global(html.mac-panel) .panel { background: var(--panel-canvas); }
   }
   .top {
     flex: none;

@@ -32,6 +32,7 @@
     document.documentElement.lang = htmlLang[snap.settings.resolved_language];
     const theme = snap.settings.theme === "system" ? (systemDark ? "dark" : "light") : snap.settings.theme;
     document.documentElement.dataset.theme = theme;
+    document.documentElement.classList.toggle("mac-panel", snap.platform === "macos" && !route.startsWith("#/settings"));
   });
 </script>
 

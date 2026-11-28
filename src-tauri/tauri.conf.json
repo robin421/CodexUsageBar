@@ -10,9 +10,11 @@
     "frontendDist": "../dist"
   },
   "app": {
+    "macOSPrivateApi": true,
     "windows": [
       {
         "label": "panel",
+        "create": false,
         "title": "CodexUsageBar",
         "url": "index.html",
         "width": 384,

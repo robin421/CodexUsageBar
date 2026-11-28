@@ -250,19 +250,33 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
+            let config = app.config().app.windows.iter()
+                .find(|window| window.label == "panel")
+                .ok_or_else(|| std::io::Error::other("missing panel window configuration"))?;
+            let panel = tauri::WebviewWindowBuilder::from_config(app, config)?;
+            #[cfg(target_os = "macos")]
+            let panel = {
+                use tauri::window::{Effect, EffectsBuilder};
+
+                panel.transparent(true).effects(
+                    EffectsBuilder::new()
+                        .effects([Effect::LiquidGlassRegular, Effect::Popover])
+                        .radius(20.0)
+                        .build(),
+                )
+            };
+            let panel = panel.build()?;
+
             tray::create(app.handle())?;
-            if let Some(panel) = app.get_webview_window("panel") {
-                // Created resizable so GTK lets fit_panel shrink it; the undecorated panel has no
-                // edges to drag on Linux, and macOS/Windows lock it here.
-                #[cfg(not(target_os = "linux"))]
-                let _ = panel.set_resizable(false);
-                let handle = app.handle().clone();
-                panel.on_window_event(move |e| {
-                    if let WindowEvent::Focused(false) = e {
-                        tray::on_panel_blur(&handle);
-                    }
-                });
-            }
+            // GTK needs a resizable window for fit_panel to shrink it.
+            #[cfg(not(target_os = "linux"))]
+            let _ = panel.set_resizable(false);
+            let handle = app.handle().clone();
+            panel.on_window_event(move |e| {
+                if let WindowEvent::Focused(false) = e {
+                    tray::on_panel_blur(&handle);
+                }
+            });
             state::spawn_scheduler(app.handle().clone());
             Ok(())
         })
