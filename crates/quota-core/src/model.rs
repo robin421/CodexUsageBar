@@ -417,7 +417,7 @@ pub struct Thresholds {
 
 impl Default for Thresholds {
     fn default() -> Self {
-        Self { warning: 20.0, critical: 10.0 }
+        Self { warning: 30.0, critical: 10.0 }
     }
 }
 

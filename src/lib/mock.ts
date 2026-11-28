@@ -100,7 +100,7 @@ const params = new URLSearchParams(typeof location !== "undefined" ? location.se
 const lang = (params.get("lang") as Lang) ?? "zh";
 
 let settings: SettingsView = {
-  refresh_secs: 300, display: "icon_only", thresholds: { warning: 20, critical: 10 }, notify: true, notify_restored: true,
+  refresh_secs: 300, display: "icon_only", thresholds: { warning: 30, critical: 10 }, notify: true, notify_restored: true,
   disabled: [], api_keys: { deepseek: "sk-••••9f2c" }, language: lang, resolved_language: lang,
   theme: (params.get("theme") as SettingsView["theme"]) ?? "system", config_path: "~/.config/codexusagebar/config.json",
 };

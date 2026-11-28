@@ -259,7 +259,7 @@
         <label class="field">
           <span class="label"><i class="swatch warn"></i>{$t("warnThreshold")}</span>
           <select value={s.thresholds.warning} onchange={(e) => update({ thresholds: { ...s.thresholds, warning: +e.currentTarget.value } })}>
-            {#each [30, 20, 15] as n (n)}<option value={n}>{$t("belowPct", { n })}{n === 20 ? $t("recommended") : ""}</option>{/each}
+            {#each [30, 20, 15] as n (n)}<option value={n}>{$t("belowPct", { n })}{n === 30 ? $t("recommended") : ""}</option>{/each}
           </select>
         </label>
         <label class="field">
