@@ -364,12 +364,16 @@ export function formatSubLine(w: QuotaWindow, now: number, lang: Lang): string {
 
 const nf = (lang: Lang, max = 0) => new Intl.NumberFormat(localeOf(lang), { maximumFractionDigits: max });
 
-/** "222 / 300 次", "$11.60 / $20.00". */
-export function amounts(w: QuotaWindow, lang: Lang): string | null {
+/** "剩余 78 次", "$8.40 left". */
+export function remainingAmount(w: QuotaWindow, lang: Lang): string | null {
   if (w.used == null || w.limit == null) return null;
-  if (w.unit === "USD") return `$${w.used.toFixed(2)} / $${w.limit.toFixed(2)}`;
-  const unit = w.unit && ["requests", "credits", "prompts", "calls"].includes(w.unit) ? translate(lang, w.unit as "requests") : w.unit ?? "";
-  return `${nf(lang).format(w.used)} / ${nf(lang).format(w.limit)}${lang === "zh" ? " " : " "}${unit}`.trim();
+  const left = Math.max(0, w.limit - w.used);
+  if (w.unit === "USD") {
+    return translate(lang, "remainingAmount", { amount: `$${left.toFixed(2)}` });
+  }
+  const unit = w.unit && ["requests", "credits", "prompts", "calls"].includes(w.unit) ? translate(lang, w.unit as "requests") : w.unit;
+  const formatted = nf(lang, 2).format(left);
+  return translate(lang, "remainingAmount", { amount: unit ? `${formatted} ${unit}` : formatted });
 }
 
 export function money(b: Balance, lang: Lang): string {

@@ -2,7 +2,7 @@
   import Icon from "./Icon.svelte";
   import Meter from "./Meter.svelte";
   import Monogram from "./Monogram.svelte";
-  import { amounts, formatSubLine, isResetSoon, isUnallocated, levelOf, money, remaining, representativeScope, windowName } from "../lib/format";
+  import { remainingAmount, formatSubLine, isResetSoon, isUnallocated, levelOf, money, remaining, representativeScope, windowName } from "../lib/format";
   import { t } from "../lib/i18n";
   import { api } from "../lib/api";
   import { getDealUrl } from "../lib/affiliate";
@@ -148,7 +148,7 @@
         {#each windows as w (w.id)}
           {@const unallocated = isUnallocated(w, report.id)}
           {@const level = unallocated ? "normal" : levelOf(w, thresholds)}
-          {@const amt = amounts(w, lang)}
+          {@const amt = remainingAmount(w, lang)}
           {@const usedPct = Math.round(100 - remaining(w))}
           {@const usedLabel = $t("usedPct", { pct: usedPct })}
           {@const resetDetails = formatSubLine(w, now, lang)}
@@ -158,10 +158,7 @@
               {#if unallocated}
                 <span class="when unavailable">{$t("noQuotaAssigned")}</span>
               {:else}
-                <div class="percentages">
-                  <span class="used-pct">{usedLabel}</span>
-                  <span class="pct">{$t("remainingPct", { pct: 100 - usedPct })}</span>
-                </div>
+                <span class="pct">{$t("remainingPct", { pct: 100 - usedPct })}</span>
               {/if}
             </div>
             {#if !unallocated}
@@ -371,24 +368,12 @@
     font-size: var(--fs-sm);
     font-weight: 500;
   }
-  .percentages {
-    display: flex;
-    align-items: baseline;
-    gap: var(--s-2);
+  .pct {
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
     font-size: var(--fs-sm);
+    font-weight: 600;
   }
-  .used-pct { color: var(--ink-2); }
-  .used-pct::after {
-    content: "";
-    display: inline-block;
-    width: 1px;
-    height: 9px;
-    margin-inline-start: var(--s-2);
-    background: var(--line-strong);
-  }
-  .pct { font-weight: 600; }
   [data-level="warning"] .pct { color: var(--warn); }
   [data-level="critical"] .pct { color: var(--crit); }
   .sub {
