@@ -1,3 +1,4 @@
+#[cfg(not(target_os = "macos"))]
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -10,6 +11,7 @@ use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+#[cfg(not(target_os = "macos"))]
 use tauri_plugin_positioner::{Position, WindowExt};
 
 use crate::settings::DisplayMode;
@@ -23,6 +25,7 @@ static LAST_BLUR_HIDE: Mutex<Option<Instant>> = Mutex::new(None);
 /// When the panel was last shown; focus-outs right after (tray menu closing, WM settling) are ignored.
 static LAST_SHOW: Mutex<Option<Instant>> = Mutex::new(None);
 /// Set once the tray has reported its on-screen position (never happens on Linux AppIndicator).
+#[cfg(not(target_os = "macos"))]
 static TRAY_POSITION_KNOWN: AtomicBool = AtomicBool::new(false);
 
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
@@ -44,8 +47,11 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
-            tauri_plugin_positioner::on_tray_event(tray.app_handle(), &event);
-            TRAY_POSITION_KNOWN.store(true, Ordering::Relaxed);
+            #[cfg(not(target_os = "macos"))]
+            {
+                tauri_plugin_positioner::on_tray_event(tray.app_handle(), &event);
+                TRAY_POSITION_KNOWN.store(true, Ordering::Relaxed);
+            }
             if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
                 toggle_panel(tray.app_handle());
             }
@@ -275,18 +281,24 @@ pub fn toggle_panel(app: &AppHandle) {
 
 pub fn show_panel(app: &AppHandle) {
     let Some(win) = app.get_webview_window("panel") else { return };
-    // Show before positioning: a hidden GTK window reports a 0x0 size, which breaks the maths.
     *LAST_SHOW.lock().unwrap() = Some(Instant::now());
-    let _ = win.show();
-    // Hang the panel from the tray icon when we know where it is; otherwise use the screen corner
-    // where trays live on this platform (Windows taskbar bottom-right, macOS/Linux top-right).
-    let window = win.as_ref().window();
-    let placed = TRAY_POSITION_KNOWN.load(Ordering::Relaxed)
-        && window
-            .move_window_constrained(if cfg!(windows) { Position::TrayBottomCenter } else { Position::TrayCenter })
-            .is_ok();
-    if !placed {
-        place_in_corner(&win);
+    #[cfg(target_os = "macos")]
+    {
+        if !place_under_status_item(app, &win) {
+            place_in_corner(&win);
+        }
+        let _ = win.show();
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        // GTK needs the visible window before it can report its size.
+        let _ = win.show();
+        let position = if cfg!(windows) { Position::TrayBottomCenter } else { Position::TrayCenter };
+        let placed = TRAY_POSITION_KNOWN.load(Ordering::Relaxed)
+            && win.as_ref().window().move_window_constrained(position).is_ok();
+        if !placed {
+            place_in_corner(&win);
+        }
     }
     let _ = win.set_focus();
 
@@ -297,6 +309,41 @@ pub fn show_panel(app: &AppHandle) {
         let app = app.clone();
         tauri::async_runtime::spawn(async move { state::refresh(app).await });
     }
+}
+
+#[cfg(target_os = "macos")]
+fn place_under_status_item(app: &AppHandle, win: &tauri::WebviewWindow) -> bool {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSWindow;
+    use objc2_foundation::NSPoint;
+
+    let Some(tray) = app.tray_by_id(TRAY_ID) else { return false };
+    let win = win.clone();
+    tray.with_inner_tray_icon(move |icon| {
+        let mtm = MainThreadMarker::new()?;
+        let status_window = icon.ns_status_item()?.button(mtm)?.window()?;
+        let tray_frame = status_window.frame();
+        let visible = status_window.screen()?.visibleFrame();
+        let pointer = win.ns_window().ok()?.cast::<NSWindow>();
+        // Tauri owns the window. This callback runs on the AppKit main thread.
+        let panel = unsafe { pointer.as_ref()? };
+        let size = panel.frame().size;
+        if tray_frame.size.width <= 0.0 || size.width <= 0.0 {
+            return None;
+        }
+
+        // AppKit reports both frames in global points. Tauri's physical position
+        // would be divided by the panel's old screen scale when moving between displays.
+        let gap = 4.0;
+        let x = (tray_frame.origin.x + (tray_frame.size.width - size.width) / 2.0)
+            .max(visible.origin.x)
+            .min(visible.origin.x + (visible.size.width - size.width).max(0.0));
+        let top = (tray_frame.origin.y - gap)
+            .max(visible.origin.y + size.height)
+            .min(visible.origin.y + visible.size.height);
+        panel.setFrameTopLeftPoint(NSPoint::new(x, top));
+        Some(())
+    }).ok().flatten().is_some()
 }
 
 /// Top-right (bottom-right on Windows) of the monitor the cursor is on, inset from the edges.

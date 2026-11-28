@@ -581,6 +581,9 @@ version = "2.1.0"
 dependencies = [
  "chrono",
  "dirs 6.0.0",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
  "quota-core",
  "serde",
  "serde_json",
