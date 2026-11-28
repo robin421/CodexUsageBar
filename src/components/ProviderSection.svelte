@@ -145,6 +145,8 @@
           {@const unallocated = isUnallocated(w, report.id)}
           {@const level = unallocated ? "normal" : levelOf(w, thresholds)}
           {@const amt = amounts(w, lang)}
+          {@const usedPct = Math.round(100 - remaining(w))}
+          {@const usedLabel = $t("usedPct", { pct: usedPct })}
           {@const resetDetails = formatSubLine(w, now, lang)}
           <div class="window" data-level={level}>
             <div class="row">
@@ -152,11 +154,14 @@
               {#if unallocated}
                 <span class="when unavailable">{$t("noQuotaAssigned")}</span>
               {:else}
-                <span class="pct">{$t("remainingPct", { pct: Math.round(remaining(w)) })}</span>
+                <div class="percentages">
+                  <span class="used-pct">{usedLabel}</span>
+                  <span class="pct">{$t("remainingPct", { pct: 100 - usedPct })}</span>
+                </div>
               {/if}
             </div>
             {#if !unallocated}
-              <Meter remaining={remaining(w)} {level} label={scope ? `${scope} · ${windowName(w, lang)}` : windowName(w, lang)} />
+              <Meter used={w.used_percent} {level} label={scope ? `${scope} · ${windowName(w, lang)}` : windowName(w, lang)} valueText={usedLabel} />
               <div class="row sub">
                 <span class="when" title={resetDetails} class:soon={isResetSoon(w.resets_at, now)}>{resetDetails}</span>
                 {#if report.status === "ok" && w.used_percent >= 80 && (!w.resets_at || Date.parse(w.resets_at) > now)}
@@ -339,12 +344,16 @@
     color: var(--ink-2);
     font-size: var(--fs-sm);
   }
-  .pct {
+  .percentages {
+    display: flex;
+    align-items: baseline;
+    gap: var(--s-2);
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
     font-size: var(--fs-sm);
-    font-weight: 600;
   }
+  .used-pct { color: var(--ink-2); }
+  .pct { font-weight: 600; }
   [data-level="warning"] .pct { color: var(--warn); }
   [data-level="critical"] .pct { color: var(--crit); }
   .sub {

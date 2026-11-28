@@ -2,17 +2,19 @@
   import type { Level } from "../lib/types";
 
   let {
-    remaining,
+    used,
     level = "normal",
     label = "",
+    valueText,
   }: {
-    remaining: number;
+    used: number;
     level?: Level;
     label?: string;
+    valueText: string;
   } = $props();
 
   const pct = $derived(
-    Math.max(0, Math.min(100, remaining))
+    Math.max(0, Math.min(100, used))
   );
 </script>
 
@@ -24,6 +26,7 @@
   aria-valuemin="0"
   aria-valuemax="100"
   aria-valuenow={Math.round(pct)}
+  aria-valuetext={valueText}
 >
   <div class="track">
     <div class="fill" style:width="{pct}%"></div>
