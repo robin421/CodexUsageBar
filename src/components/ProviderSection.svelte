@@ -229,7 +229,6 @@
     border: 1px solid var(--line);
     border-radius: var(--r-lg);
     background: var(--surface);
-    box-shadow: 0 1px 2px rgb(16 18 20 / 5%);
   }
   header {
     margin-bottom: var(--s-3);
@@ -300,7 +299,6 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     padding: 3px var(--s-2);
-    border: 1px solid var(--line);
     border-radius: 99px;
     background: var(--paper);
     font-size: var(--fs-xs);
@@ -308,7 +306,6 @@
     color: var(--ink-2);
   }
   .plan-badge.premium {
-    border-color: color-mix(in srgb, var(--accent) 24%, var(--line));
     background: var(--accent-wash);
     color: var(--accent);
   }
@@ -346,6 +343,7 @@
     font-size: var(--fs-sm);
     font-weight: 600;
     color: var(--ink);
+    overflow-wrap: anywhere;
   }
   .window + .window {
     margin-top: 10px;
@@ -364,7 +362,7 @@
   }
   .window-kind {
     flex: 1;
-    color: var(--ink);
+    color: var(--ink-2);
     font-size: var(--fs-sm);
     font-weight: 500;
   }

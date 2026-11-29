@@ -81,13 +81,18 @@
     api.setActiveFilter(`account:${email}`);
   }
 
+  let header: HTMLElement;
+  let footer: HTMLElement;
   let body: HTMLElement | undefined = $state();
   $effect(() => {
     // Shrink the panel to its content where it hangs from the top of the screen (not Windows,
     // where it grows up from the taskbar and keeps a fixed height).
     if (!body || snap.platform === "windows") return;
-    const ro = new ResizeObserver(() => api.fitPanelHeight((body?.offsetHeight ?? 0) + 52 + 48));
+    const content = body;
+    const ro = new ResizeObserver(() => api.fitPanelHeight(header.offsetHeight + content.offsetHeight + footer.offsetHeight));
     ro.observe(body);
+    ro.observe(header);
+    ro.observe(footer);
     return () => ro.disconnect();
   });
 
@@ -107,7 +112,7 @@
 <svelte:window onkeydown={onKey} />
 
 <div class="panel">
-  <header class="top">
+  <header class="top" bind:this={header}>
     <span class="brand">
       <span class="brand-tile"><BrandMark size={17} /></span>
       {$t("appTitle")}
@@ -156,7 +161,7 @@
     </div>
   </main>
 
-  <footer>
+  <footer bind:this={footer}>
     <button class="btn quiet" onclick={() => api.openSettings()}><Icon name="settings" size={14} />{$t("settings")}</button>
     <button
       class="btn quiet deal-btn"
@@ -179,26 +184,24 @@
     --panel-canvas: color-mix(in srgb, var(--paper) 96%, var(--accent) 4%);
     background: var(--panel-canvas);
   }
-  :global(html.mac-panel body) { background: transparent; }
+  :global(html.mac-panel body) {
+    --font: -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    background: transparent;
+  }
   :global(html.mac-panel) .panel {
-    --panel-glass-tint: 60%;
+    --panel-canvas: var(--paper);
+    --panel-glass-tint: 50%;
     overflow: hidden;
+    /* Match the native glass/popover radius so the web content clears all four corners. */
     border-radius: 20px;
     background: color-mix(in srgb, var(--panel-canvas) var(--panel-glass-tint), transparent);
   }
   :global(html.mac-panel[data-theme="dark"]) .panel {
     --panel-glass-tint: 76%;
   }
-  :global(html.mac-panel) .panel::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    border-radius: inherit;
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--line-strong) 68%, transparent);
-    pointer-events: none;
-  }
   :global(html.mac-panel) footer {
-    background: color-mix(in srgb, var(--surface) 44%, transparent);
+    background: transparent;
+    border-color: color-mix(in srgb, var(--line-strong) 55%, transparent);
   }
   @media (prefers-reduced-transparency: reduce) {
     :global(html.mac-panel) .panel { background: var(--panel-canvas); }
@@ -209,7 +212,7 @@
     align-items: center;
     gap: var(--s-2);
     justify-content: space-between;
-    height: 52px;
+    height: 48px;
     padding: 0 var(--s-3);
   }
   .brand {
@@ -224,7 +227,6 @@
     place-items: center;
     width: 29px;
     height: 29px;
-    border: 1px solid color-mix(in srgb, var(--accent) 20%, var(--line));
     border-radius: 9px;
     background: var(--accent-wash);
     color: var(--accent);
@@ -240,9 +242,7 @@
     color: var(--ink-2);
   }
   .refresh-button {
-    border: 1px solid var(--line);
-    border-radius: 9px;
-    background: var(--surface);
+    border-radius: 50%;
   }
   .spinning :global(svg) {
     animation: spin 0.9s linear infinite;
@@ -264,7 +264,7 @@
     flex: none;
     display: flex;
     justify-content: space-between;
-    height: 48px;
+    height: 40px;
     align-items: center;
     padding: 0 var(--s-3);
     border-top: 1px solid var(--line);

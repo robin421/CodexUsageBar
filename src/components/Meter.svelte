@@ -41,8 +41,8 @@
   }
   .track {
     position: relative;
-    height: 6px;
-    border-radius: var(--r-sm);
+    height: 5px;
+    border-radius: 99px;
     background: var(--inset);
     overflow: hidden;
   }
@@ -51,11 +51,12 @@
     position: absolute;
     inset: 0;
     background: repeating-linear-gradient(to right, transparent 0 calc(10% - 1px), var(--surface) calc(10% - 1px) 10%);
+    opacity: 0.45;
     pointer-events: none;
   }
   .fill {
     height: 100%;
-    min-width: 0;
+    border-radius: inherit;
     background: var(--ok-fill);
     transition: width 400ms var(--ease);
   }
