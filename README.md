@@ -88,6 +88,14 @@ npm run check          # 前端类型检查
 - `&theme=light|dark`、`&lang=zh|en|ja|ko`
 - `#/settings/general|providers|alerts|advanced` 打开设置页
 
+### 发布到 GitHub
+
+同步更新 Rust、npm 和 Tauri 的版本号及锁文件，提交后推送 `main` 和对应的 `vX.Y.Z` 标签。GitHub Actions 会为 macOS、Windows 和 Linux 打包并将附件上传到草稿。标签构建通过后，在仓库根目录用已登录的 GitHub CLI 和 fastlane 发布，`notes` 指向本次发行说明。
+
+```bash
+fastlane mac publish notes:/path/to/release-notes.md
+```
+
 ### 目录结构
 
 ```

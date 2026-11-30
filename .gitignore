@@ -11,6 +11,8 @@ target/
 tauri-target/
 build/
 dist/
+fastlane/README.md
+fastlane/report.xml
 DerivedData/
 *.xcuserstate
 xcuserdata/

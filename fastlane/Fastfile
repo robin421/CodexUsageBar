@@ -1,0 +1,22 @@
+require "json"
+
+platform :mac do
+  desc "Publish the GitHub release built by the tag workflow"
+  lane :publish do |options|
+    root = File.expand_path("..", __dir__)
+    version = JSON.parse(File.read(File.join(root, "src-tauri/tauri.conf.json"))).fetch("version")
+    tag = "v#{version}"
+    notes = File.expand_path(options.fetch(:notes), root)
+
+    Dir.chdir(root) do
+      commit = sh("git", "rev-parse", "#{tag}^{commit}").strip
+      run = sh("gh", "run", "list", "--workflow", "build.yml", "--event", "push",
+               "--branch", tag, "--commit", commit, "--limit", "1", "--json", "conclusion",
+               "--jq", ".[0].conclusion").strip
+      UI.user_error!("The #{tag} build must finish successfully before publishing") unless run == "success"
+
+      sh("gh", "release", "edit", tag, "--verify-tag", "--draft=false", "--latest",
+         "--title", "CodexUsageBar #{tag}", "--notes-file", notes)
+    end
+  end
+end
