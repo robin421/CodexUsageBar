@@ -81,6 +81,7 @@
 
   function status(r: ProviderReport): { text: string; tone: "ok" | "muted" | "warn" } {
     if (s.disabled.includes(r.id)) return { text: $t("disabled"), tone: "muted" };
+    if (r.issue?.kind === "auth_expired") return { text: $t("expiredTitle"), tone: "warn" };
     if (r.status === "ok" || r.status === "stale") return { text: r.snapshot?.plan ? $t("detectedPlan", { plan: r.snapshot.plan }) : $t("detected"), tone: "ok" };
     if (r.status === "loading") return { text: "…", tone: "muted" };
     switch (r.issue?.kind) {

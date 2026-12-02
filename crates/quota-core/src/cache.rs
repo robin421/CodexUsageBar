@@ -54,6 +54,32 @@ impl SnapshotCache {
 mod tests {
     use super::*;
     use crate::model::QuotaWindow;
+    use crate::{report_from, FetchError};
+
+    #[test]
+    fn expired_login_preserves_quota_and_times_until_the_next_success() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = SnapshotCache::new(dir.path().to_path_buf());
+        let id = ProviderId::Claude;
+        let mut last = Snapshot::new(id, "oauth");
+        last.updated_at = "2026-11-01T10:00:00Z".parse().unwrap();
+        let reset = last.updated_at + chrono::Duration::hours(2);
+        last.windows.push(QuotaWindow::new("five_hour", Some(300), 40.0).resets_at(Some(reset)));
+        cache.update(&[report_from(id, Ok(last.clone()), None)]);
+
+        for _ in 0..2 {
+            let previous = cache.load();
+            let failed = report_from(id, Err(FetchError::AuthExpired), previous.get(&id));
+            assert_eq!(failed.snapshot.as_ref(), Some(&last));
+            cache.update(&[failed]);
+            assert_eq!(cache.load().get(&id), Some(&last));
+        }
+
+        let mut fresh = Snapshot::new(id, "oauth");
+        fresh.windows.push(QuotaWindow::new("five_hour", Some(300), 5.0));
+        cache.update(&[report_from(id, Ok(fresh.clone()), Some(&last))]);
+        assert_eq!(cache.load().get(&id), Some(&fresh));
+    }
 
     #[test]
     fn round_trips_and_evicts() {

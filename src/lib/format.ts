@@ -238,12 +238,12 @@ export function isResetSoon(resetsAt: string | null | undefined, now: number): b
 }
 
 /**
- * Absolute reset time formatted for subline or display:
+ * Local date and time used for quota resets and the last successful update.
  * "今天 13:08", "明天 13:08", "周日 13:08", "4月12日 13:08".
  */
-export function formatResetAt(resetsAt: string | null, now: number, lang: Lang): string | null {
-  if (!resetsAt) return null;
-  const t = Date.parse(resetsAt);
+export function formatDateTime(iso: string | null, now: number, lang: Lang): string | null {
+  if (!iso) return null;
+  const t = Date.parse(iso);
   if (Number.isNaN(t)) return null;
   const d = new Date(t);
   const nowD = new Date(now);
@@ -337,14 +337,14 @@ export function calcPace(w: QuotaWindow, now: number): number | null {
  * "周日 13:08 重置 · 还有 4 天 · 比匀速慢 39%"
  * Falls back gracefully when resets_at or window duration is missing.
  */
-export function formatSubLine(w: QuotaWindow, now: number, lang: Lang): string {
-  if (!w.resets_at || Date.parse(w.resets_at) <= now) {
+export function formatSubLine(w: QuotaWindow, now: number, lang: Lang, stale = false): string {
+  if (!w.resets_at || (!stale && Date.parse(w.resets_at) <= now)) {
     return countdown(w.resets_at, now, lang, remaining(w), w);
   }
 
   const parts: string[] = [];
 
-  const clock = formatResetAt(w.resets_at, now, lang);
+  const clock = formatDateTime(w.resets_at, now, lang);
   if (clock) {
     parts.push(translate(lang, "resetsAtPrefix", { time: clock }));
   }
@@ -354,7 +354,7 @@ export function formatSubLine(w: QuotaWindow, now: number, lang: Lang): string {
     parts.push(rel);
   }
 
-  const pace = calcPace(w, now);
+  const pace = stale ? null : calcPace(w, now);
   if (pace !== null) {
     parts.push(formatPace(pace, lang));
   }

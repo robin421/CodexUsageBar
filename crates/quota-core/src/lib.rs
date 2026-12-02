@@ -13,7 +13,6 @@ pub mod util;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
-use chrono::Utc;
 use futures::future::join_all;
 
 pub use ctx::Ctx;
@@ -22,8 +21,7 @@ pub use model::*;
 
 /// Refreshes every enabled provider concurrently.
 ///
-/// `previous` supplies the last good snapshot per provider so transient failures degrade to
-/// `Status::Stale` instead of blanking the card.
+/// `previous` supplies the last good snapshot when a quota request fails.
 pub async fn refresh_all(
     ctx: &Ctx,
     disabled: &HashSet<ProviderId>,
@@ -49,15 +47,14 @@ pub fn report_from(id: ProviderId, result: Result<Snapshot, FetchError>, previou
             r
         }
         Err(e) => {
-            let transient = matches!(e, FetchError::Network(_) | FetchError::Parse(_))
-                || matches!(e, FetchError::Http { status, .. } if status >= 429);
+            let keep_snapshot = matches!(e, FetchError::AuthExpired | FetchError::Network(_) | FetchError::Parse(_))
+                || matches!(e, FetchError::Http { status: 401 | 403 | 429.., .. });
             let mut r = ProviderReport::new(id, Status::Issue);
-            if let (true, Some(prev)) = (transient, previous) {
+            if let (true, Some(prev)) = (keep_snapshot, previous) {
                 r.status = Status::Stale;
                 r.snapshot = Some(prev.clone());
             }
             r.issue = Some(e.into_issue(id));
-            r.checked_at = Utc::now();
             r
         }
     }
@@ -68,16 +65,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn transient_errors_keep_previous_snapshot() {
+    fn refresh_errors_keep_previous_snapshot() {
         let prev = Snapshot::new(ProviderId::Claude, "oauth");
         let r = report_from(ProviderId::Claude, Err(FetchError::Network("offline".into())), Some(&prev));
         assert_eq!(r.status, Status::Stale);
-        assert!(r.snapshot.is_some());
+        assert_eq!(r.snapshot.as_ref(), Some(&prev));
 
-        let r = report_from(ProviderId::Claude, Err(FetchError::AuthExpired), Some(&prev));
+        let expired = Some(Issue::AuthExpired { command: Some("claude".into()) });
+        for e in [
+            FetchError::AuthExpired,
+            FetchError::Http { status: 401, body: String::new() },
+            FetchError::Http { status: 403, body: String::new() },
+        ] {
+            let r = report_from(ProviderId::Claude, Err(e), Some(&prev));
+            assert_eq!(r.status, Status::Stale);
+            assert_eq!(r.snapshot.as_ref(), Some(&prev));
+            assert_eq!(r.issue, expired);
+        }
+        let r = report_from(ProviderId::Claude, Err(FetchError::AuthExpired), None);
         assert_eq!(r.status, Status::Issue);
         assert!(r.snapshot.is_none());
-        assert_eq!(r.issue, Some(Issue::AuthExpired { command: Some("claude".into()) }));
+        assert_eq!(r.issue, expired);
     }
 
     #[test]

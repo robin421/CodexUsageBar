@@ -119,7 +119,7 @@
     </span>
     <div class="refresh-controls">
       <span class="updated" aria-live="polite">
-        {#if snap.refreshing}{$t("refreshing")}{:else if snap.last_refresh}{$t("updatedAt", { time: hhmm(snap.last_refresh, lang) })}{/if}
+        {#if snap.refreshing}{$t("refreshing")}{:else if snap.last_refresh}{$t("checkedAt", { time: hhmm(snap.last_refresh, lang) })}{/if}
       </span>
       <button class="btn quiet icon refresh-button" class:spinning={snap.refreshing} onclick={refresh} disabled={snap.refreshing} title={$t("refreshNow")} aria-label={$t("refreshNow")}>
         <Icon name="refresh" size={14} />

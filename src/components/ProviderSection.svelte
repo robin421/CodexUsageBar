@@ -2,7 +2,7 @@
   import Icon from "./Icon.svelte";
   import Meter from "./Meter.svelte";
   import Monogram from "./Monogram.svelte";
-  import { remainingAmount, formatSubLine, isResetSoon, isUnallocated, levelOf, money, remaining, representativeScope, windowName } from "../lib/format";
+  import { remainingAmount, formatDateTime, formatSubLine, isResetSoon, isUnallocated, levelOf, money, remaining, representativeScope, windowName } from "../lib/format";
   import { t } from "../lib/i18n";
   import { api } from "../lib/api";
   import { getDealUrl } from "../lib/affiliate";
@@ -125,14 +125,12 @@
     {/if}
   </header>
 
-  {#if report.status === "stale" && report.issue}
+  {#if report.status === "stale" && snap && report.issue}
+    {@const issue = issueText(report.issue)}
+    {@const reason = report.issue.kind === "error" ? report.issue.message : issue.title}
     <p class="stale" role="status">
       <Icon name="alert" size={13} />
-      {#if report.issue.kind === "error"}
-        <span title={report.issue.message}>{$t("stale", { error: report.issue.message })}</span>
-      {:else}
-        <span>{$t("staleShort")}</span>
-      {/if}
+      <span title={issue.body || reason}>{$t("lastSuccessfulUpdate", { time: formatDateTime(snap.updated_at, now, lang) ?? "—" })} · {reason}</span>
     </p>
   {/if}
 
@@ -151,7 +149,7 @@
           {@const amt = remainingAmount(w, lang)}
           {@const usedPct = Math.round(100 - remaining(w))}
           {@const usedLabel = $t("usedPct", { pct: usedPct })}
-          {@const resetDetails = formatSubLine(w, now, lang)}
+          {@const resetDetails = formatSubLine(w, now, lang, report.status === "stale")}
           <div class="window" data-level={level}>
             <div class="row">
               <span class="window-kind">{windowName(w, lang)}</span>

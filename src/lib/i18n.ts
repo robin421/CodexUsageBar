@@ -3,7 +3,7 @@ import type { Lang } from "./types";
 
 const zh = {
   appTitle: "AI 额度",
-  updatedAt: "更新于 {time}",
+  checkedAt: "检查于 {time}",
   refreshing: "正在刷新…",
   refreshNow: "立即刷新额度",
   settings: "设置…",
@@ -31,8 +31,7 @@ const zh = {
   timeline: "重置时间线",
   now: "现在",
   aheadOfPace: "用得比节奏快",
-  stale: "数据已过期：{error}",
-  staleShort: "数据已过期",
+  lastSuccessfulUpdate: "上次成功更新于 {time}",
   noWindows: "当前套餐暂无可识别的额度窗口",
   resetCredits: "可用重置次数",
   unlimited: "无限次",
@@ -142,7 +141,7 @@ type Dict = typeof zh;
 
 const en: Dict = {
   appTitle: "AI quota",
-  updatedAt: "Updated {time}",
+  checkedAt: "Checked {time}",
   refreshing: "Refreshing…",
   refreshNow: "Refresh quotas now",
   settings: "Settings…",
@@ -170,8 +169,7 @@ const en: Dict = {
   timeline: "Reset timeline",
   now: "Now",
   aheadOfPace: "Ahead of pace",
-  stale: "Out of date: {error}",
-  staleShort: "Out of date",
+  lastSuccessfulUpdate: "Last synced {time}",
   noWindows: "This plan reports no usage windows",
   resetCredits: "Limit resets available",
   unlimited: "Unlimited",
@@ -277,7 +275,7 @@ const en: Dict = {
 
 const ja: Dict = {
   appTitle: "AI利用枠",
-  updatedAt: "{time} 更新",
+  checkedAt: "{time} 確認",
   refreshing: "更新中…",
   refreshNow: "今すぐ更新",
   settings: "設定…",
@@ -305,8 +303,7 @@ const ja: Dict = {
   timeline: "リセット予定",
   now: "現在",
   aheadOfPace: "ペースより速い",
-  stale: "データが古い: {error}",
-  staleShort: "データが古い",
+  lastSuccessfulUpdate: "最終同期 {time}",
   noWindows: "このプランに利用枠がありません",
   resetCredits: "リセット回数",
   unlimited: "無制限",
@@ -411,7 +408,7 @@ const ja: Dict = {
 
 const ko: Dict = {
   appTitle: "AI 한도",
-  updatedAt: "{time} 업데이트",
+  checkedAt: "{time} 확인",
   refreshing: "새로고침 중…",
   refreshNow: "지금 새로고침",
   settings: "설정…",
@@ -439,8 +436,7 @@ const ko: Dict = {
   timeline: "초기화 일정",
   now: "지금",
   aheadOfPace: "페이스보다 빠름",
-  stale: "데이터가 오래됨: {error}",
-  staleShort: "데이터가 오래됨",
+  lastSuccessfulUpdate: "마지막 동기화 {time}",
   noWindows: "이 요금제에 표시할 한도가 없습니다",
   resetCredits: "초기화 횟수",
   unlimited: "무제한",
